@@ -14,8 +14,8 @@ export default function Benefits() {
       <View className="block">
         <Text className="itemname">分配规则说明</Text>
         <View className="gap">
-          方案中，个人当日实际分得的积分按 50%、30%、20% 分别记账。其中 30%
-          可用于兑换，另外两项的使用方式待定。
+          套餐分红按有效购买份数计算，每笔付款保留 24 小时退单期。当天的营业额在退单期结束后的 24:00
+          结算。个人当日分红按 50%、30%、20% 分别记账。其中 30% 可用于兑换，另外两项的使用方式待定。
         </View>
         <View className="small gap">
           例如当日实际分得 1,000 积分，可兑换部分是 300

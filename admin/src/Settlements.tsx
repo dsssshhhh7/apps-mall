@@ -1,0 +1,156 @@
+import { useState } from 'react'
+import { CalendarClock } from 'lucide-react'
+import { api, dateTime, useData, yuan } from './api'
+import { Field, Message, Table, useSave } from './ui'
+const types: Record<string, string> = {
+  SALES: '销售提成',
+  MANAGEMENT: '管理津贴',
+  STORE: '社区店津贴',
+  PARTNER: '门店利润分配',
+  WELFARE: '福利津贴',
+}
+interface Report {
+  days: { dueAt: number; turnoverFen: number; budget: number; awarded: number; postedAt: number }[]
+  approvals: {
+    id: string
+    name: string
+    kind: string
+    points: number
+    dueAt: number
+    reason: string
+    hold: string | null
+    posted: boolean
+  }[]
+  rates: { effectiveAt: number; pointsPerYuan: number; actor: string }[]
+}
+export function Settlements() {
+  const [rev, refresh] = useState(0),
+    [requestKey, setKey] = useState(() => crypto.randomUUID()),
+    [form, edit] = useState(''),
+    data = useData<Report>('/admin/settlements', rev)
+  const a = useSave(() => {
+    edit('')
+    refresh(rev + 1)
+    setKey(crypto.randomUUID())
+  })
+  const latest = data.data?.rates[0]
+  return (
+    <>
+      <div className="split heading">
+        <h1>日结与发放</h1>
+        <div className="actions">
+          <button onClick={() => edit(form === 'rate' ? '' : 'rate')}>预算折分</button>
+          <button className="primary" onClick={() => edit(form === 'approval' ? '' : 'approval')}>
+            登记已核定收益
+          </button>
+        </div>
+      </div>
+      <Message error={data.error} loaded={!!data.data} />
+      {form && (
+        <section className="surface inset spacing">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault()
+              const f = new FormData(e.currentTarget)
+              if (form === 'rate')
+                a.save(() => api('/admin/settlements/policy', { pointsPerYuan: Number(f.get('rate')) }))
+              else
+                a.save(() =>
+                  api('/admin/settlements/approve', {
+                    ...Object.fromEntries(f),
+                    points: Number(f.get('points')),
+                    orderIds: String(f.get('basis') || '')
+                      .trim()
+                      .split(/[\s,，]+/)
+                      .filter(Boolean),
+                    requestKey,
+                  }),
+                )
+            }}
+          >
+            {form === 'rate' ? (
+              <>
+                <Field label="每元分红预算折合积分">
+                  <input name="rate" type="number" required min="0.0001" max="1000" step="0.0001" />
+                </Field>
+                <p className="hint">从今天的营业额起生效，在后天 00:00 结算时使用。</p>
+              </>
+            ) : (
+              <>
+                <div className="pair">
+                  <Field label="会员完整编号">
+                    <input name="memberId" required />
+                  </Field>
+                  <Field label="收益类型">
+                    <select name="kind">
+                      {Object.entries(types).map(([v, t]) => (
+                        <option key={v} value={v}>
+                          {t}
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                <div className="pair">
+                  <Field label="对应营业日">
+                    <input type="date" name="businessDate" required max={dateTime(Date.now()).slice(0, 10)} />
+                  </Field>
+                  <Field label="核定可兑换积分">
+                    <input type="number" name="points" required min={1} max={1000000} />
+                  </Field>
+                </div>
+                <Field label="关联订单号（销售提成、管理津贴必填）">
+                  <textarea name="basis" placeholder="可填写多笔，用换行分隔" />
+                </Field>
+                <Field label="核定依据">
+                  <input name="reason" required maxLength={80} />
+                </Field>
+                <p className="hint">跟随该营业日日结。补登已过发放时间的收益，排在下一个零点。</p>
+              </>
+            )}
+            <Message error={a.error} />
+            <button disabled={a.busy} className="primary">
+              保存
+            </button>
+          </form>
+        </section>
+      )}
+      <div className="surface spacing">
+        <div className="tableBar">
+          <div className="sectionTitle">
+            <CalendarClock size={18} />
+            <h2>营业日分红</h2>
+          </div>
+          <small>{latest ? '最近设置 · 每元预算 ' + latest.pointsPerYuan + ' 分' : '待设置预算折分'}</small>
+        </div>
+        <Table
+          heads={['统一发放时间', '有效营业额', '总池积分', '实际已分', '未分配']}
+          rows={(data.data?.days || []).map((d) => ({
+            key: String(d.dueAt),
+            cells: [dateTime(d.dueAt), yuan(d.turnoverFen), d.budget, d.awarded, d.budget - d.awarded],
+          }))}
+        />
+      </div>
+      <div className="surface spacing">
+        <div className="tableBar">
+          <h2>收益发放记录</h2>
+        </div>
+        <Table
+          heads={['会员', '收益', '可兑换积分', '发放时间', '状态']}
+          rows={(data.data?.approvals || []).map((x) => ({
+            key: x.id,
+            cells: [
+              x.name,
+              types[x.kind],
+              x.points,
+              dateTime(x.dueAt),
+              <span className="pill" title={x.hold || x.reason}>
+                {x.hold ? '待重新核定' : x.posted ? '已发放' : '待发放'}
+              </span>,
+            ],
+          }))}
+        />
+      </div>
+    </>
+  )
+}

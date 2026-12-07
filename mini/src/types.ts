@@ -1,5 +1,12 @@
 export type Kind = 'SALE' | 'GIFT'
 export type Method = 'SHIP' | 'PICKUP' | 'SERVICE'
+export interface Address {
+  id: string
+  receiver: string
+  phone: string
+  address: string
+  isDefault: boolean
+}
 export interface Item {
   id: string
   kind: Kind
@@ -48,6 +55,7 @@ export interface Order {
   redeemCode: string
   createdAt: number
   paidAt: number | null
+  refundUntil: number | null
   eligibleAt: number | null
 }
 export interface Line {
@@ -63,6 +71,9 @@ export interface Line {
 export interface OrderDetail {
   order: Order
   lines: Line[]
+  refunds: { id: string; amountFen: number; requestedAt: number; completedAt: number | null }[]
+  returned: { itemId: string; quantity: number }[]
+  parcels: { merchantId: string; merchantName: string; tracking: string; shippedAt: number | null }[]
   events: { status: string; actor: string; occurredAt: number }[]
 }
 export interface Summary {
@@ -79,12 +90,25 @@ export interface Summary {
 export interface Wallet {
   balance: number
   capPoints: number
+  totals: { distributed: number; channelTenths: number; reservedTenths: number }
+  incomes: {
+    kind: string
+    gross: number
+    redeemable: number
+    channelTenths: number
+    reservedTenths: number
+    dueAt: number
+    postedAt: number
+    reason: string
+  }[]
   entries: { changePoints: number; balance: number; reason: string; referenceId: string; createdAt: number }[]
 }
 export const labels: Record<string, string> = {
   WAIT_PAY: '待付款',
   PAID: '待发货',
   SHIPPED: '待收货',
+  PARCEL_SHIPPED: '部分包裹已发货',
+  PARTIAL_REFUND: '部分退款完成',
   WAIT_VERIFY: '待核销',
   DONE: '已完成',
   CANCELED: '已取消',
@@ -99,17 +123,17 @@ export const amount = (o: { kind: Kind; amountFen: number; points: number }) =>
 export const itemPrice = (i: Item) =>
   i.kind === 'GIFT' ? i.points.toLocaleString() + ' 积分' : i.priceFen ? yuan(i.priceFen) : '展示商品'
 export function dateTime(time: number) {
-  const d = new Date(time)
+  const d = new Date(time + 8 * 60 * 60 * 1000)
   const n = (x: number) => String(x).padStart(2, '0')
   return (
-    d.getFullYear() +
+    d.getUTCFullYear() +
     '-' +
-    n(d.getMonth() + 1) +
+    n(d.getUTCMonth() + 1) +
     '-' +
-    n(d.getDate()) +
+    n(d.getUTCDate()) +
     ' ' +
-    n(d.getHours()) +
+    n(d.getUTCHours()) +
     ':' +
-    n(d.getMinutes())
+    n(d.getUTCMinutes())
   )
 }

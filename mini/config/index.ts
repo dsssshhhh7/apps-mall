@@ -6,7 +6,7 @@ export default defineConfig({
   designWidth: 750,
   deviceRatio: { 750: 1, 375: 2 },
   sourceRoot: 'src',
-  outputRoot: 'dist/weapp',
+  outputRoot: process.env.TARO_ENV === 'h5' ? 'dist/app' : 'dist/weapp',
   framework: 'react',
   compiler: 'webpack5',
   cache: { enable: false },
@@ -14,4 +14,15 @@ export default defineConfig({
     API_BASE: JSON.stringify(process.env.MALL_API_BASE || 'http://127.0.0.1:18326'),
   },
   mini: {},
+  h5: { publicPath: '/', router: { mode: 'hash' }, staticDirectory: 'static' },
+  copy: {
+    options: {},
+    patterns: [
+      {
+        from: 'src/assets',
+        to: process.env.TARO_ENV === 'h5' ? 'dist/app/assets' : 'dist/weapp/assets',
+        ignore: ['*.txt'],
+      },
+    ],
+  },
 })

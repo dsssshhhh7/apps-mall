@@ -274,3 +274,17 @@ button[disabled] {
   padding: 20rpx 0;
   word-break: break-all;
 }
+.homesearch {
+  margin-bottom: 20rpx;
+  color: #52676a;
+}
+.pointsbar {
+  height: 14rpx;
+  background: #dce7e4;
+  border-radius: 12rpx;
+  overflow: hidden;
+}
+.pointsbar view {
+  height: 100%;
+  background: #085b60;
+}

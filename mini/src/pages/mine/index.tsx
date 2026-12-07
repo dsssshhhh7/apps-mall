@@ -7,7 +7,13 @@ export default function Mine() {
     const [me, wallet] = await Promise.all([member<{ name: string }>('/me'), member<Wallet>('/me/wallet')])
     return { me, wallet }
   })
-  if (!data || error) return <Notice error={error} retry={refresh} />
+  if (!data || error)
+    return (
+      <View className="pad">
+        <Notice error={error} retry={refresh} />
+        <Row title="会员账号" end="登录 / 注册" onClick={() => go('account')} />
+      </View>
+    )
   return (
     <View className="pad">
       <View className="heading">{data.me.name}</View>
@@ -27,7 +33,10 @@ export default function Mine() {
         ))}
       </View>
       <View className="block">
+        <Row title="我的推荐" onClick={() => go('referral')} />
         <Row title="个人账本" onClick={() => go('wallet')} />
+        <Row title="收货地址" onClick={() => go('addresses')} />
+        <Row title="会员账号" onClick={() => go('account')} />
         <Row title="积分与福利说明" onClick={() => go('benefits')} />
         <Row title="购物车" onClick={() => go('cart')} />
       </View>

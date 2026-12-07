@@ -11,7 +11,11 @@ export default defineAppConfig({
     'pages/orders/index',
     'pages/order/index',
     'pages/wallet/index',
+    'pages/account/index',
+    'pages/addresses/index',
+    'pages/search/index',
     'pages/benefits/index',
+    'pages/referral/index',
     'pages/store/index',
   ],
   window: {

@@ -86,7 +86,7 @@ class Api {
       HttpServletRequest r,
       @RequestParam(defaultValue = "") String status,
       @RequestParam(defaultValue = "0") int page) {
-    return orders.list(auth.member(r), status, "", page, false);
+    return orders.list(auth.member(r), status, "", page, false, "", 30);
   }
 
   @GetMapping("/me/orders/{id}")
@@ -97,6 +97,14 @@ class Api {
   @PostMapping("/me/orders/{id}/pay")
   Map<String, String> start(HttpServletRequest r, @PathVariable String id) {
     return pay.start(auth.member(r), id);
+  }
+
+  @PostMapping("/me/orders/{id}/returns")
+  OrderDetail partial(
+      HttpServletRequest r, @PathVariable String id, @Valid @RequestBody RefundForm form) {
+    var member = auth.member(r);
+    if (orders.requestRefund(member, id, form)) pay.submitRefund(id);
+    return orders.detail(member, id);
   }
 
   @PostMapping("/me/orders/{id}/actions")
@@ -116,7 +124,9 @@ class Api {
 
   @GetMapping("/admin/me")
   Identity adminMe(HttpServletRequest r) {
-    return auth.staff(r);
+    var actor = auth.user(r);
+    if (actor.isMember()) throw MallException.denied();
+    return actor;
   }
 
   @GetMapping("/admin/items")
@@ -131,7 +141,17 @@ class Api {
   @GetMapping("/admin/items/{id}")
   Map<String, Object> editItem(HttpServletRequest r, @PathVariable String id) {
     auth.admin(r);
-    return Map.of("item", catalog.item(id, false), "storeIds", catalog.storeIds(id));
+    return Map.of(
+        "item",
+        catalog.item(id, false),
+        "storeIds",
+        catalog.storeIds(id),
+        "merchantId",
+        db.sql("SELECT merchant_id FROM item_merchant WHERE item_id=?")
+            .param(id)
+            .query(String.class)
+            .optional()
+            .orElse(""));
   }
 
   @PostMapping({"/admin/items", "/admin/items/{id}"})
@@ -170,8 +190,19 @@ class Api {
       @RequestParam(defaultValue = "") String status,
       @RequestParam(defaultValue = "") String q,
       @RequestParam(defaultValue = "0") int page,
-      @RequestParam(defaultValue = "false") boolean pickup) {
-    return orders.list(auth.staff(r), status, q, page, pickup);
+      @RequestParam(defaultValue = "false") boolean pickup,
+      @RequestParam(defaultValue = "") String kind,
+      @RequestParam(defaultValue = "30") int size) {
+    return orders.list(auth.staff(r), status, q, page, pickup, kind, size);
+  }
+
+  @GetMapping("/admin/order-counts")
+  Map<String, Long> counts(
+      HttpServletRequest r,
+      @RequestParam(defaultValue = "") String q,
+      @RequestParam(defaultValue = "false") boolean pickup,
+      @RequestParam(defaultValue = "") String kind) {
+    return orders.counts(auth.staff(r), q, pickup, kind);
   }
 
   @GetMapping("/admin/orders/{id}")
@@ -184,7 +215,7 @@ class Api {
       HttpServletRequest r, @PathVariable String id, @Valid @RequestBody Action f) {
     Identity u = auth.staff(r);
     switch (f.action()) {
-      case "ship" -> orders.ship(u, id, f.value());
+      case "ship" -> orders.ship(u, id, f.value(), f.merchantId());
       case "verify" -> orders.verify(u, id, f.value());
       case "refund" -> {
         if (!u.isAdmin()) throw MallException.denied();
@@ -200,7 +231,7 @@ class Api {
       HttpServletRequest r,
       @RequestParam(defaultValue = "") String q,
       @RequestParam(defaultValue = "0") int page) {
-    auth.admin(r);
+    auth.finance(r);
     return db.sql(
             "SELECT id,name,points,created_at FROM mall_member WHERE name LIKE ? OR id=? ORDER BY"
                 + " created_at DESC,id LIMIT 30 OFFSET ?")
@@ -211,7 +242,7 @@ class Api {
 
   @GetMapping("/admin/members/{id}/wallet")
   Wallet account(HttpServletRequest r, @PathVariable String id) {
-    auth.admin(r);
+    auth.finance(r);
     return orders.wallet(id);
   }
 

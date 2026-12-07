@@ -21,9 +21,45 @@ import {
 } from './api'
 import { Mark, Table, Field, Upload, Cell, Message, useSave } from './ui'
 import { EditorPanel } from './Editors'
+import { ImportProducts } from './ImportProducts'
+import {
+  FileUp,
+  Plus,
+  ReceiptText,
+  Package,
+  Gift,
+  ImagePlay,
+  Store as StoreIcon,
+  ScanLine,
+  UsersRound,
+  BookOpen,
+  SlidersHorizontal,
+  LayoutGrid,
+  ChevronRight,
+  LogOut,
+  PanelLeft,
+  CalendarDays,
+} from 'lucide-react'
+import { Settlements } from './Settlements'
+import { MerchantOrders, MerchantAccounts } from './MerchantDesk'
+import { PointReview } from './PointReview'
+import { MemberBook } from './MemberBook'
 import './styles.css'
 
-type Panel = 'orders' | 'sale' | 'gifts' | 'content' | 'stores' | 'verify' | 'people' | 'clerks' | 'rules'
+type Panel =
+  | 'orders'
+  | 'sale'
+  | 'gifts'
+  | 'content'
+  | 'stores'
+  | 'verify'
+  | 'people'
+  | 'clerks'
+  | 'rules'
+  | 'merchants'
+  | 'dispatch'
+  | 'settlements'
+  | 'review'
 const sections: [string, [Panel, string][]][] = [
   [
     '商城运营',
@@ -40,6 +76,8 @@ const sections: [string, [Panel, string][]][] = [
       ['stores', '社区门店'],
       ['verify', '门店核销'],
       ['clerks', '店员账号'],
+      ['merchants', '发货商家'],
+      ['dispatch', '商家发货'],
     ],
   ],
   [
@@ -47,9 +85,26 @@ const sections: [string, [Panel, string][]][] = [
     [
       ['people', '会员账本'],
       ['rules', '规则草案'],
+      ['settlements', '日结与发放'],
+      ['review', '积分复核'],
     ],
   ],
 ]
+const menuIcons = {
+  settlements: CalendarDays,
+  review: BookOpen,
+  merchants: StoreIcon,
+  dispatch: Package,
+  orders: ReceiptText,
+  sale: Package,
+  gifts: Gift,
+  content: ImagePlay,
+  stores: StoreIcon,
+  verify: ScanLine,
+  clerks: UsersRound,
+  people: BookOpen,
+  rules: SlidersHorizontal,
+}
 const titles = Object.fromEntries(sections.flatMap(([, items]) => items))
 const act = (label: string, fn: () => void) => (
   <button className="link" onClick={fn}>
@@ -91,17 +146,11 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
   const [status, setStatus] = useState(verify ? 'WAIT_VERIFY' : ''),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState(''),
+    [kind, setKind] = useState(''),
     [pg, setPg] = useState(0)
-  const result = useData<OrderSummary[]>(
-    '/admin/orders?status=' +
-      status +
-      '&q=' +
-      encodeURIComponent(filter) +
-      '&page=' +
-      pg +
-      (verify ? '&pickup=true' : ''),
-    rev,
-  )
+  const scope = '&kind=' + kind + '&q=' + encodeURIComponent(filter) + (verify ? '&pickup=true' : '')
+  const counts = useData<Record<string, number>>('/admin/order-counts?' + scope.slice(1), rev)
+  const result = useData<OrderSummary[]>('/admin/orders?status=' + status + scope + '&size=8&page=' + pg, rev)
   const changeStatus = (v: string) => {
     setStatus(v)
     setPg(0)
@@ -109,6 +158,21 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
   return (
     <>
       <Header title={verify ? '门店核销' : '订单管理'} />
+      {!verify && (
+        <div className="orderMetrics">
+          {[
+            ['', '全部订单'],
+            ['PAID', '待发货'],
+            ['WAIT_VERIFY', '待核销'],
+            ['REFUND_REQUESTED', '待处理退款'],
+          ].map(([key, title]) => (
+            <button key={title} className={key === status ? 'chosen' : ''} onClick={() => changeStatus(key)}>
+              <span>{title}</span>
+              <strong>{counts.data ? counts.data[key || 'ALL'] || 0 : '—'}</strong>
+            </button>
+          ))}
+        </div>
+      )}
       <div className="surface">
         <form
           className="tools"
@@ -124,6 +188,20 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
             onChange={(e) => setQuery(e.target.value)}
             placeholder="搜索订单号、会员或商品"
           />
+          {!verify && (
+            <select
+              aria-label="订单类型"
+              value={kind}
+              onChange={(e) => {
+                setKind(e.target.value)
+                setPg(0)
+              }}
+            >
+              <option value="">全部类型</option>
+              <option value="SALE">购物</option>
+              <option value="GIFT">兑换</option>
+            </select>
+          )}
           <select value={status} onChange={(e) => changeStatus(e.target.value)}>
             <option value="">全部状态</option>
             {(verify ? ['WAIT_VERIFY', 'DONE', 'CANCELED'] : statusKeys).map((k) => (
@@ -133,6 +211,17 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
             ))}
           </select>
           <button>查询</button>
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('')
+              setKind('')
+              setFilter('')
+              changeStatus(verify ? 'WAIT_VERIFY' : '')
+            }}
+          >
+            重置
+          </button>
         </form>
         <Message error={result.error} loaded={!!result.data} />
         {result.data && (
@@ -151,7 +240,13 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
                 ],
               }))}
             />
-            <Pages pg={pg} set={setPg} more={result.data.length === 30} />
+            <Pages
+              pg={pg}
+              set={setPg}
+              more={
+                counts.data ? (pg + 1) * 8 < (counts.data[status || 'ALL'] || 0) : result.data.length === 8
+              }
+            />
           </>
         )}
       </div>
@@ -159,15 +254,35 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
   )
 }
 function Products({ kind, open, rev }: { kind: Kind } & ListProps) {
+  const [importing, setImporting] = useState(false),
+    [importRev, setImportRev] = useState(0)
   const [q, setQ] = useState(''),
-    res = useData<Item[]>('/admin/items?kind=' + kind, rev)
+    res = useData<Item[]>('/admin/items?kind=' + kind, rev + importRev)
   return (
     <>
-      <Header
-        title={kind === 'SALE' ? '自营商品' : '兑换项目'}
-        button={kind === 'SALE' ? '新增商品' : '新增兑换项目'}
-        onClick={() => open({ page: 'product', kind })}
-      />
+      <div className="split heading">
+        <h1>{kind === 'SALE' ? '自营商品' : '兑换项目'}</h1>
+        <div className="actionsGroup">
+          <button onClick={() => setImporting(true)}>
+            <FileUp size={16} />
+            一键导入
+          </button>
+          <button className="primary" onClick={() => open({ page: 'product', kind })}>
+            <Plus size={16} />
+            {kind === 'SALE' ? '新增商品' : '新增兑换项目'}
+          </button>
+        </div>
+      </div>
+      {importing && (
+        <ImportProducts
+          kind={kind}
+          close={() => setImporting(false)}
+          done={() => {
+            setImporting(false)
+            setImportRev((v) => v + 1)
+          }}
+        />
+      )}
       <div className="surface">
         <div className="tools">
           <input placeholder="搜索商品名称" type="search" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -223,59 +338,6 @@ function Shops({ user, open, rev }: { user: Identity } & ListProps) {
                 ],
               }))}
           />
-        )}
-      </div>
-    </>
-  )
-}
-interface MemberRow {
-  id: string
-  name: string
-  points: number
-  createdAt: number
-}
-function People({ open, rev }: ListProps) {
-  const [q, setQ] = useState(''),
-    [filter, setFilter] = useState(''),
-    [pg, setPg] = useState(0)
-  const r = useData<MemberRow[]>('/admin/members?q=' + encodeURIComponent(filter) + '&page=' + pg, rev)
-  return (
-    <>
-      <Header title="会员账本" />
-      <div className="surface">
-        <form
-          className="tools"
-          onSubmit={(e) => {
-            e.preventDefault()
-            setPg(0)
-            setFilter(q)
-          }}
-        >
-          <input
-            type="search"
-            value={q}
-            placeholder="查会员姓名或编号"
-            onChange={(e) => setQ(e.target.value)}
-          />
-          <button>查询</button>
-        </form>
-        <Message error={r.error} loaded={!!r.data} />
-        {r.data && (
-          <>
-            <Table
-              heads={['会员', '可兑换积分', '加入时间', '操作']}
-              rows={r.data.map((m) => ({
-                key: m.id,
-                cells: [
-                  <Cell title={m.name} sub={m.id} />,
-                  <b>{m.points}</b>,
-                  dateTime(m.createdAt),
-                  act('查账', () => open({ page: 'wallet', id: m.id })),
-                ],
-              }))}
-            />
-            <Pages pg={pg} set={setPg} more={r.data.length === 30} />
-          </>
         )}
       </div>
     </>
@@ -405,36 +467,51 @@ interface Rule {
   multiple: number
   draftMultiple: number
   share: number
+  poolLevel: number
+  draft: boolean
 }
 function Rules({ rev, done }: { rev: number } & Done) {
   const r = useData<Rule[]>('/admin/rules', rev),
+    versions = useData<
+      { tierYuan: number; multiple: number; poolLevel: number; effectiveAt: number; actor: string }[]
+    >('/admin/rules/versions', rev),
     [editing, set] = useState<Rule | null>(null),
+    [publishing, publish] = useState<Rule | null>(null),
     a = useSave(() => {
       set(null)
       done()
     })
   return (
     <>
-      <Header title="规则草案" />
+      <Header
+        title="规则草案"
+        button="新增套餐草案"
+        onClick={() =>
+          set({ tierYuan: 0, multiple: 0, draftMultiple: 3, share: 40, poolLevel: 1, draft: true })
+        }
+      />
       <div className="surface inset">
         <h2>套餐与分红池</h2>
         <p>
-          付款满 24 小时且未退单后计入有效订单。998 元档一份上限 4,990 分，两份 9,980
-          分，分满停止，复购追加额度。
+          每笔付款保留 24 小时退单期。同一营业日的有效订单在退单期结束后的 24:00 统一发放分红与收益。998
+          元档一份上限 4,990 分，两份 9,980 分，分满停止，复购追加额度。
         </p>
         <Message error={r.error} loaded={!!r.data} />
         {r.data && (
           <Table
-            heads={['套餐', '原表倍数', '单份上限（积分）', '池占比', '倍数草案', '操作']}
+            heads={['套餐', '生效倍数', '单份上限（积分）', '最高参与池', '倍数草案', '操作']}
             rows={r.data.map((x) => ({
               key: String(x.tierYuan),
               cells: [
                 x.tierYuan + ' 元',
-                x.multiple,
-                x.tierYuan * x.multiple,
-                x.share + '%',
+                x.multiple || '待启用',
+                x.multiple ? x.tierYuan * x.multiple : '—',
+                '第 ' + x.poolLevel + ' 池',
                 x.draftMultiple,
-                act('编辑草案', () => set({ ...x })),
+                <div className="actions">
+                  {act('编辑草案', () => set({ ...x }))}
+                  {x.draft && act('审核启用', () => publish(x))}
+                </div>,
               ],
             }))}
           />
@@ -444,11 +521,41 @@ function Rules({ rev, done }: { rev: number } & Done) {
             className="tools"
             onSubmit={(e) => {
               e.preventDefault()
-              a.save(() => api('/admin/rules/' + editing.tierYuan, { multiple: editing.draftMultiple }))
+              a.save(() =>
+                api('/admin/rules/' + editing.tierYuan, {
+                  multiple: editing.draftMultiple,
+                  poolLevel: editing.poolLevel,
+                }),
+              )
             }}
           >
             <label>
-              {editing.tierYuan} 元档草案　
+              档位金额　
+              <input
+                aria-label="档位金额"
+                type="number"
+                required
+                min="1"
+                max="100000"
+                value={editing.tierYuan || ''}
+                onChange={(e) => set({ ...editing, tierYuan: Number(e.target.value) })}
+              />
+            </label>
+            <label>
+              参与池　
+              <select
+                value={editing.poolLevel}
+                onChange={(e) => set({ ...editing, poolLevel: Number(e.target.value) })}
+              >
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n === 1 ? '第 1 池' : '第 1 至 ' + n + ' 池'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              上限倍数　
               <input
                 type="number"
                 required
@@ -464,8 +571,51 @@ function Rules({ rev, done }: { rev: number } & Done) {
             <Message error={a.error} />
           </form>
         )}
+        {publishing && (
+          <form
+            className="tools"
+            onSubmit={(e) => {
+              e.preventDefault()
+              const date = new FormData(e.currentTarget).get('date')
+              a.save(async () => {
+                await api('/admin/rules/' + publishing.tierYuan + '/publish', { date })
+                publish(null)
+              })
+            }}
+          >
+            <label>
+              {publishing.tierYuan} 元档 · 生效日　
+              <input
+                name="date"
+                type="date"
+                required
+                min={dateTime(Date.now()).slice(0, 10)}
+                defaultValue={dateTime(Date.now()).slice(0, 10)}
+              />
+            </label>
+            <button className="primary" disabled={a.busy}>
+              确认启用
+            </button>
+            <button type="button" onClick={() => publish(null)}>
+              取消
+            </button>
+            <Message error={a.error} />
+          </form>
+        )}
+        {!!versions.data?.length && (
+          <>
+            <h3>发布记录</h3>
+            <Table
+              heads={['套餐', '倍数', '生效时间', '操作人']}
+              rows={versions.data.map((v) => ({
+                key: v.tierYuan + '-' + v.effectiveAt,
+                cells: [v.tierYuan + ' 元', v.multiple, dateTime(v.effectiveAt), v.actor],
+              }))}
+            />
+          </>
+        )}
         <p className="hint">
-          其他档位上限按原表试算。草案只供核对，单日池内个人份额和资金来源需用业务样账确认。
+          已下单套餐按下单时生效的倍数计算。同一池按有效份数分配，分满的套餐退出。预算折分和每次实际发放记录见「日结与发放」。
         </p>
       </div>
       <div className="surface inset spacing">
@@ -523,7 +673,15 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
 }
 export default function App() {
   const [s, setS] = useState(session),
-    [page, setPage] = useState<Panel>(() => (session()?.user.role === 'CLERK' ? 'verify' : 'orders')),
+    [page, setPage] = useState<Panel>(() => {
+      const panel = location.hash.slice(1)
+      if (session()?.user.role === 'FINANCE')
+        return ['people', 'settlements', 'review'].includes(panel) ? (panel as Panel) : 'review'
+      if (session()?.user.role === 'MERCHANT') return 'dispatch'
+      if (panel === 'dispatch' && session()?.user.role === 'ADMIN') return 'orders'
+      if (session()?.user.role === 'CLERK') return panel === 'stores' ? 'stores' : 'verify'
+      return Object.hasOwn(titles, panel) ? (panel as Panel) : 'orders'
+    }),
     [editor, setEditor] = useState<Editor | null>(null),
     [rev, setRev] = useState(0),
     [menu, setMenu] = useState(false)
@@ -541,7 +699,15 @@ export default function App() {
       <Login
         onLogin={(v) => {
           setS(v)
-          setPage(v.user.role === 'CLERK' ? 'verify' : 'orders')
+          setPage(
+            v.user.role === 'FINANCE'
+              ? 'review'
+              : v.user.role === 'CLERK'
+                ? 'verify'
+                : v.user.role === 'MERCHANT'
+                  ? 'dispatch'
+                  : 'orders',
+          )
         }}
       />
     )
@@ -554,13 +720,23 @@ export default function App() {
       <button aria-label="关闭菜单" className="navMask" onClick={() => setMenu(false)} />
       <aside>
         <div className="brand">
-          <Mark />
-          奇奥商城
+          <span className="brandSign">
+            <Mark />
+          </span>
+          <span>
+            奇奥商城<small>运营管理后台</small>
+          </span>
         </div>
         <nav>
           {sections.map(([group, items]) => {
-            const allowed = items.filter(
-              ([key]) => s.user.role === 'ADMIN' || ['stores', 'verify'].includes(key),
+            const allowed = items.filter(([key]) =>
+              s.user.role === 'ADMIN'
+                ? key !== 'dispatch'
+                : s.user.role === 'FINANCE'
+                  ? ['people', 'settlements', 'review'].includes(key)
+                  : s.user.role === 'MERCHANT'
+                    ? key === 'dispatch'
+                    : ['stores', 'verify'].includes(key),
             )
             return allowed.length ? (
               <section key={group}>
@@ -568,30 +744,57 @@ export default function App() {
                 {allowed.map(([key, title]) => (
                   <button
                     key={key}
+                    title={title}
                     className={page === key ? 'on' : ''}
                     onClick={() => {
                       setPage(key)
+                      history.replaceState(null, '', '#' + key)
                       setMenu(false)
                       setEditor(null)
                     }}
                   >
-                    {title}
+                    {(() => {
+                      const Icon = menuIcons[key]
+                      return <Icon size={18} strokeWidth={1.7} />
+                    })()}
+                    <span>{title}</span>
                   </button>
                 ))}
               </section>
             ) : null
           })}
         </nav>
-        <small className="identity">
-          {s.user.name} · {s.user.role === 'ADMIN' ? '总部运营' : '门店店员'}
-        </small>
+        <div className="identity">
+          <span className="identityAvatar">{s.user.name[0]}</span>
+          <div>
+            <b>{s.user.name}</b>
+            <small>
+              {s.user.role === 'ADMIN'
+                ? '总部管理员'
+                : s.user.role === 'FINANCE'
+                  ? '财务复核员'
+                  : s.user.role === 'MERCHANT'
+                    ? '发货商家'
+                    : '门店核销员'}
+            </small>
+          </div>
+        </div>
       </aside>
       <div className="body">
         <header>
-          <button className="burger" onClick={() => setMenu(!menu)}>
-            菜单
+          <button className="burger" aria-label="打开菜单" onClick={() => setMenu(!menu)}>
+            <PanelLeft size={19} />
           </button>
-          <span>管理后台　/　{titles[page]}</span>
+          <span className="crumb">
+            <LayoutGrid size={16} />
+            管理后台
+            <ChevronRight size={13} />
+            <b>{titles[page]}</b>
+          </span>
+          <span className="topDate">
+            <CalendarDays size={15} />
+            {new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
+          </span>
           <button
             onClick={async () => {
               try {
@@ -601,11 +804,20 @@ export default function App() {
               }
             }}
           >
+            <LogOut size={15} />
             退出登录
           </button>
         </header>
         <article key={page}>
-          {page === 'orders' || page === 'verify' ? (
+          {page === 'review' ? (
+            <PointReview admin={s.user.role === 'ADMIN'} />
+          ) : page === 'settlements' ? (
+            <Settlements />
+          ) : page === 'dispatch' ? (
+            <MerchantOrders />
+          ) : page === 'merchants' ? (
+            <MerchantAccounts />
+          ) : page === 'orders' || page === 'verify' ? (
             <OrderList open={setEditor} rev={rev} verify={page === 'verify'} />
           ) : page === 'sale' || page === 'gifts' ? (
             <Products kind={page === 'sale' ? 'SALE' : 'GIFT'} rev={rev} open={setEditor} />
@@ -616,7 +828,7 @@ export default function App() {
           ) : page === 'clerks' ? (
             <Clerks rev={rev} open={setEditor} />
           ) : page === 'people' ? (
-            <People rev={rev} open={setEditor} />
+            <MemberBook rev={rev} open={setEditor} />
           ) : (
             <Rules rev={rev} done={done} />
           )}

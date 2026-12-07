@@ -65,9 +65,9 @@ class Auth {
     return db.sql(
             """
             SELECT COALESCE(m.id,s.id) id, COALESCE(m.name,s.name) name,
-              CASE WHEN m.id IS NOT NULL THEN 'MEMBER' WHEN s.store_id IS NULL THEN 'ADMIN' ELSE 'CLERK' END role,
+              CASE WHEN m.id IS NOT NULL THEN 'MEMBER' WHEN f.id IS NOT NULL THEN 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN s.store_id IS NULL THEN 'ADMIN' ELSE 'CLERK' END role,
               s.store_id FROM mall_session t LEFT JOIN mall_member m ON m.id=t.member_id
-              LEFT JOIN mall_staff s ON s.id=t.staff_id WHERE t.token_hash=? AND t.expires_at>?
+              LEFT JOIN mall_staff s ON s.id=t.staff_id LEFT JOIN mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id WHERE t.token_hash=? AND t.expires_at>?
             """)
         .params(digest(token(req)), clock.millis())
         .query(Identity.class)
@@ -83,7 +83,13 @@ class Auth {
 
   Identity staff(HttpServletRequest r) {
     Identity u = user(r);
-    if (u.isMember()) throw MallException.denied();
+    if (!u.isAdmin() && !"CLERK".equals(u.role())) throw MallException.denied();
+    return u;
+  }
+
+  Identity finance(HttpServletRequest r) {
+    var u = user(r);
+    if (!u.isAdmin() && !"FINANCE".equals(u.role())) throw MallException.denied();
     return u;
   }
 
@@ -97,7 +103,7 @@ class Auth {
     db.sql("DELETE FROM mall_session WHERE token_hash=?").param(digest(token(r))).update();
   }
 
-  private Session session(Identity u) {
+  Session session(Identity u) {
     byte[] bytes = new byte[32];
     random.nextBytes(bytes);
     String token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
@@ -127,23 +133,27 @@ class Auth {
     return session(new Identity(member.id(), member.name(), "MEMBER", null));
   }
 
-  record Staff(String id, String name, String storeId, String passwordHash) {}
+  record Staff(String id, String name, String storeId, String passwordHash, String role) {}
+
+  boolean passwordMatches(String input, String hash) {
+    return passwords.matches(input, hash);
+  }
 
   Session staffSession(StaffLogin login) {
     Staff staff =
-        db.sql("SELECT id,name,store_id,password_hash FROM mall_staff WHERE login=?")
+        db.sql(
+                "SELECT s.id,s.name,s.store_id,s.password_hash,CASE WHEN f.id IS NOT NULL THEN"
+                    + " 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN s.store_id IS NULL"
+                    + " THEN 'ADMIN' ELSE 'CLERK' END role FROM mall_staff s LEFT JOIN"
+                    + " mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id WHERE"
+                    + " s.login=?")
             .param(login.login())
             .query(Staff.class)
             .optional()
             .orElse(null);
     if (staff == null || !passwords.matches(login.password(), staff.passwordHash()))
       throw new MallException(HttpStatus.UNAUTHORIZED, "账号或密码不正确");
-    return session(
-        new Identity(
-            staff.id(),
-            staff.name(),
-            staff.storeId() == null ? "ADMIN" : "CLERK",
-            staff.storeId()));
+    return session(new Identity(staff.id(), staff.name(), staff.role(), staff.storeId()));
   }
 }
 

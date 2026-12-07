@@ -11,6 +11,16 @@ export function Notice({ error, retry }: { error?: string; retry?: () => void })
           重新加载
         </Button>
       )}
+      {error?.includes('登录') && (
+        <Button className="primary gap" onClick={() => go('account', { after: 'back' })}>
+          账号登录
+        </Button>
+      )}
+      {process.env.TARO_ENV === 'h5' && error && (
+        <Button className="ghost gap" onClick={() => go('account', { settings: 'service' })}>
+          设置服务地址
+        </Button>
+      )}
     </View>
   )
 }

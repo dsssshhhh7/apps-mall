@@ -61,7 +61,8 @@ final class Models {
       boolean listed,
       @Min(0) int tierYuan,
       @NotNull @Size(max = 200) List<@NotBlank String> storeIds,
-      @Min(0) Integer expectedStock) {}
+      @Min(0) Integer expectedStock,
+      @Size(max = 40) String merchantId) {}
 
   record StoreForm(
       @NotBlank @Size(max = 80) String name,
@@ -112,7 +113,12 @@ final class Models {
       long createdAt,
       Long paidAt,
       Long verifiedAt,
-      Long eligibleAt) {}
+      Long eligibleAt) {
+    @com.fasterxml.jackson.annotation.JsonProperty
+    Long refundUntil() {
+      return paidAt == null ? null : BusinessDay.refundUntil(paidAt);
+    }
+  }
 
   record OrderLine(
       String itemId,
@@ -126,21 +132,57 @@ final class Models {
 
   record Event(String status, String actor, long occurredAt) {}
 
-  record OrderDetail(OrderRow order, List<OrderLine> lines, List<Event> events) {}
+  record Parcel(String merchantId, String merchantName, String tracking, Long shippedAt) {}
+
+  record RefundLine(@NotBlank @Size(max = 40) String itemId, @Min(1) @Max(99) int quantity) {}
+
+  record RefundForm(
+      @NotBlank @Size(max = 60) String requestKey,
+      @NotNull @Size(min = 1, max = 30) List<@Valid RefundLine> lines) {}
+
+  record RefundRecord(String id, int amountFen, long requestedAt, Long completedAt) {}
+
+  record OrderDetail(
+      OrderRow order,
+      List<OrderLine> lines,
+      List<Event> events,
+      List<Parcel> parcels,
+      List<RefundRecord> refunds,
+      List<RefundLine> returned) {}
 
   record Entry(
       long changePoints, long balance, String reason, String referenceId, long createdAt) {}
 
   record Member(String id, String name, long points, long createdAt) {}
 
-  record Wallet(long balance, long capPoints, List<Entry> entries) {}
+  record Income(
+      String kind,
+      long gross,
+      long redeemable,
+      long channelTenths,
+      long reservedTenths,
+      long dueAt,
+      long postedAt,
+      String reason) {}
+
+  record IncomeTotals(long distributed, long channelTenths, long reservedTenths) {}
+
+  record Wallet(
+      long balance,
+      long capPoints,
+      List<Entry> entries,
+      IncomeTotals totals,
+      List<Income> incomes) {}
 
   record StaffLogin(
       @NotBlank @Size(max = 80) String login, @NotBlank @Size(max = 100) String password) {}
 
   record WxLogin(@NotBlank @Size(max = 256) String code) {}
 
-  record Action(@NotBlank @Size(max = 20) String action, @Size(max = 120) String value) {}
+  record Action(
+      @NotBlank @Size(max = 20) String action,
+      @Size(max = 120) String value,
+      @Size(max = 40) String merchantId) {}
 
   record PointGrant(
       @Min(1) @Max(1000000) int points,

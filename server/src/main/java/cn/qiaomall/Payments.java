@@ -162,7 +162,7 @@ class Payments {
     if ("WAIT_PAY".equals(o.status())) queryPayment(id);
     if ("REFUNDING".equals(o.status())) {
       var q = new com.wechat.pay.java.service.refund.model.QueryByOutRefundNoRequest();
-      q.setOutRefundNo(id);
+      q.setOutRefundNo(orders.refundTransfer(id).refundNo());
       var r = refunds.queryByOutRefundNo(q);
       if (r.getStatus() == Status.SUCCESS)
         orders.refunded(
@@ -195,17 +195,17 @@ class Payments {
     if (!local) configured();
     var o = orders.beginRefund(id);
     if (local) {
-      orders.refunded(id, o.amountFen(), id);
+      orders.refunded(id, o.amountFen(), o.refundNo());
       return;
     }
     var amount = new AmountReq();
     amount.setRefund((long) o.amountFen());
-    amount.setTotal((long) o.amountFen());
+    amount.setTotal((long) o.totalFen());
     amount.setCurrency("CNY");
     var req = new CreateRequest();
     req.setOutTradeNo(id);
-    req.setOutRefundNo(id);
-    req.setReason("会员整单退款");
+    req.setOutRefundNo(o.refundNo());
+    req.setReason("会员退单");
     req.setNotifyUrl(notifyBase + "/api/payment/refund-notify");
     req.setAmount(amount);
     var r = refunds.create(req);

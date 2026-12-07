@@ -10,7 +10,6 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class Orders {
-  static final long COOLING_MS = Duration.ofHours(24).toMillis();
   private final JdbcClient db;
   private final Catalog catalog;
   private final Clock clock;
@@ -31,7 +30,8 @@ class Orders {
 
   private void requireAccess(Identity u, OrderRow o) {
     if (u.isAdmin()) return;
-    if (u.isMember() ? u.id().equals(o.memberId()) : u.storeId().equals(o.storeId())) return;
+    if (u.isMember() && u.id().equals(o.memberId())) return;
+    if ("CLERK".equals(u.role()) && u.storeId() != null && u.storeId().equals(o.storeId())) return;
     throw MallException.missing();
   }
 
@@ -60,7 +60,32 @@ class Orders {
                     + " occurred_at,id")
             .param(id)
             .query(Event.class)
+            .list(),
+        parcels(id),
+        db.sql(
+                "SELECT id,amount_fen,requested_at,completed_at FROM sale_refund WHERE order_id=?"
+                    + " ORDER BY requested_at,id")
+            .param(id)
+            .query(RefundRecord.class)
+            .list(),
+        db.sql("SELECT item_id,quantity FROM returned_line WHERE order_id=?")
+            .param(id)
+            .query(RefundLine.class)
             .list());
+  }
+
+  List<Parcel> parcels(String id) {
+    return db.sql(
+            "SELECT p.merchant_id, COALESCE(s.name,'总部') merchant_name,p.tracking,p.shipped_at FROM"
+                + " order_parcel p LEFT JOIN mall_staff s ON s.id=p.merchant_id WHERE p.order_id=?"
+                + " AND (p.shipped_at IS NOT NULL OR EXISTS (SELECT 1 FROM parcel_line x JOIN"
+                + " order_line l ON l.order_id=x.order_id AND l.item_id=x.item_id LEFT JOIN"
+                + " returned_line r ON r.order_id=x.order_id AND r.item_id=x.item_id WHERE"
+                + " x.order_id=p.order_id AND x.merchant_id=p.merchant_id AND"
+                + " l.quantity>COALESCE(r.quantity,0))) ORDER BY p.merchant_id")
+        .param(id)
+        .query(Parcel.class)
+        .list();
   }
 
   private OrderRow hideCode(OrderRow o) {
@@ -99,15 +124,14 @@ class Orders {
       String image,
       int quantity) {}
 
-  List<Summary> list(Identity u, String status, String keyword, int page, boolean pickup) {
-    var sql =
-        new StringBuilder(
-            """
-            SELECT o.id,o.kind,o.status,o.method,o.amount_fen,o.points,o.store_name,o.created_at,m.name member_name,
-                   l.name item_name,l.image, (SELECT SUM(x.quantity) FROM order_line x WHERE x.order_id=o.id) quantity
-            FROM (SELECT o.id FROM mall_order o WHERE 1=1
-            """);
-    List<Object> args = new ArrayList<>();
+  private String conditions(
+      Identity u, String status, String keyword, boolean pickup, String kind, List<Object> args) {
+    var sql = new StringBuilder();
+    if (!kind.isEmpty()) {
+      if (!Set.of("SALE", "GIFT").contains(kind)) throw MallException.bad("订单类型有误");
+      sql.append(" AND o.kind=?");
+      args.add(kind);
+    }
     if (pickup) sql.append(" AND o.store_id IS NOT NULL");
     if (u.isMember()) {
       sql.append(" AND o.member_id=?");
@@ -122,23 +146,55 @@ class Orders {
     }
     if (!keyword.isBlank()) {
       sql.append(
-          " AND (o.id LIKE ? OR EXISTS(SELECT 1 FROM mall_member u WHERE u.id=o.member_id AND"
-              + " u.name LIKE ?) OR EXISTS(SELECT 1 FROM order_line z WHERE z.order_id=o.id AND"
+          " AND (o.id LIKE ? OR EXISTS(SELECT 1 FROM mall_member m WHERE m.id=o.member_id AND"
+              + " m.name LIKE ?) OR EXISTS(SELECT 1 FROM order_line z WHERE z.order_id=o.id AND"
               + " z.name LIKE ?))");
       for (int i = 0; i < 3; i++) args.add("%" + keyword + "%");
     }
+    return sql.toString();
+  }
+
+  Map<String, Long> counts(Identity u, String q, boolean pickup, String kind) {
+    List<Object> args = new ArrayList<>();
+    String filter = conditions(u, "", q, pickup, kind, args);
+    var counts = new HashMap<String, Long>();
+    db.sql(
+            "SELECT o.status,COUNT(*) n FROM mall_order o WHERE 1=1 "
+                + filter
+                + " GROUP BY o.status")
+        .params(args)
+        .query((rs, i) -> Map.entry(rs.getString(1), rs.getLong(2)))
+        .list()
+        .forEach(e -> counts.put(e.getKey(), e.getValue()));
+    counts.put("ALL", counts.values().stream().mapToLong(Long::longValue).sum());
+    return counts;
+  }
+
+  List<Summary> list(
+      Identity u, String status, String keyword, int page, boolean pickup, String kind, int size) {
+    var sql =
+        new StringBuilder(
+            """
+            SELECT o.id,o.kind,o.status,o.method,o.amount_fen,o.points,o.store_name,o.created_at,m.name member_name,
+                   l.name item_name,l.image, (SELECT SUM(x.quantity) FROM order_line x WHERE x.order_id=o.id) quantity
+            FROM (SELECT o.id FROM mall_order o WHERE 1=1
+            """);
+    List<Object> args = new ArrayList<>();
+    sql.append(conditions(u, status, keyword, pickup, kind, args));
     sql.append(
         """
-         ORDER BY o.created_at DESC,o.id DESC LIMIT 30 OFFSET ?) page_ids
+         ORDER BY o.created_at DESC,o.id DESC LIMIT ? OFFSET ?) page_ids
          JOIN mall_order o ON o.id=page_ids.id JOIN mall_member m ON m.id=o.member_id
          JOIN order_line l ON l.order_id=o.id AND l.item_id=(SELECT MIN(y.item_id) FROM order_line y WHERE y.order_id=o.id)
          ORDER BY o.created_at DESC,o.id DESC
         """);
-    args.add(Math.clamp((long) page, 0, 100000) * 30);
+    size = Math.clamp(size, 1, 30);
+    args.add(size);
+    args.add(Math.clamp((long) page, 0, 100000) * size);
     return db.sql(sql.toString()).params(args).query(Summary.class).list();
   }
 
-  private String lockMember(String id) {
+  String lockMember(String id) {
     return db.sql("SELECT id FROM mall_member WHERE id=? FOR UPDATE")
         .param(id)
         .query(String.class)
@@ -158,6 +214,7 @@ class Orders {
     List<BuyLine> sorted =
         form.lines().stream().sorted(Comparator.comparing(BuyLine::itemId)).toList();
     var cart = new ArrayList<OrderLine>();
+    var tiers = catalog.tiers();
     String kind = null, method = null, last = null;
     long totalFen = 0, totalPoints = 0;
     Store store = null;
@@ -185,7 +242,9 @@ class Orders {
       }
       totalFen += (long) i.priceFen() * l.quantity();
       totalPoints += (long) i.points() * l.quantity();
-      long cap = (long) i.tierYuan() * Catalog.TIERS.getOrDefault(i.tierYuan(), 0) * l.quantity();
+      var tier = tiers.get(i.tierYuan());
+      if (i.tierYuan() != 0 && tier == null) throw MallException.bad("商品套餐已变更，请重新选择");
+      long cap = tier == null ? 0 : (long) tier.tierYuan() * tier.multiple() * l.quantity();
       cart.add(
           new OrderLine(
               i.id(), i.name(), i.spec(), i.image(), i.priceFen(), i.points(), l.quantity(), cap));
@@ -239,16 +298,40 @@ class Orders {
               l.quantity(),
               l.capPoints())
           .update();
+      if (l.capPoints() > 0)
+        db.sql("INSERT INTO order_tier VALUES(?,?,?)")
+            .params(id, l.itemId(), tiers.get(l.priceFen() / 100).poolLevel())
+            .update();
       db.sql("UPDATE mall_item SET stock=stock-? WHERE id=?")
           .params(l.quantity(), l.itemId())
           .update();
     }
+    if (ship) {
+      db.sql(
+              "INSERT INTO order_parcel(order_id,merchant_id) SELECT DISTINCT l.order_id,"
+                  + " COALESCE(m.merchant_id,'HQ') FROM order_line l LEFT JOIN item_merchant m ON"
+                  + " m.item_id=l.item_id WHERE l.order_id=?")
+          .param(id)
+          .update();
+      db.sql(
+              "INSERT INTO parcel_line SELECT l.order_id,l.item_id,COALESCE(m.merchant_id,'HQ')"
+                  + " FROM order_line l LEFT JOIN item_merchant m ON m.item_id=l.item_id WHERE"
+                  + " l.order_id=?")
+          .param(id)
+          .update();
+    }
+    if (!gift)
+      db.sql(
+              "INSERT INTO referred_order(order_id,referrer_id) SELECT ?,referrer_id FROM"
+                  + " member_referral WHERE member_id=?")
+          .params(id, u.id())
+          .update();
     if (gift) points(u.id(), -totalPoints, "积分兑换", "use:" + id);
     event(id, status, u.name());
     return id;
   }
 
-  private void points(String member, long delta, String reason, String ref) {
+  void points(String member, long delta, String reason, String ref) {
     int n =
         db.sql("UPDATE mall_member SET points=points+? WHERE id=? AND points+?>=0")
             .params(delta, member, delta)
@@ -289,7 +372,7 @@ class Orders {
     long cap =
         db.sql(
                 """
-                SELECT COALESCE(SUM(l.cap_points),0) FROM order_line l JOIN mall_order o ON o.id=l.order_id
+                SELECT COALESCE(SUM(l.cap_points-COALESCE(r.quantity,0)*(l.cap_points/l.quantity)),0) FROM order_line l JOIN mall_order o ON o.id=l.order_id LEFT JOIN returned_line r ON r.order_id=l.order_id AND r.item_id=l.item_id
                  WHERE o.member_id=? AND o.kind='SALE' AND o.status IN ('PAID','SHIPPED','DONE') AND o.eligible_at<=?
                 """)
             .params(member, clock.millis())
@@ -302,7 +385,25 @@ class Orders {
             .param(member)
             .query(Entry.class)
             .list();
-    return new Wallet(balance, cap, entries);
+    var income =
+        db.sql(
+                "SELECT"
+                    + " kind,gross,redeemable,channel_tenths,reserved_tenths,due_at,posted_at,reason"
+                    + " FROM income_entry WHERE member_id=? ORDER BY due_at DESC,posted_at DESC,id"
+                    + " LIMIT 100")
+            .param(member)
+            .query(Income.class)
+            .list();
+    var totals =
+        db.sql(
+                "SELECT COALESCE(SUM(CASE WHEN kind='POOL' THEN gross ELSE 0 END),0)"
+                    + " distributed,COALESCE(SUM(channel_tenths),0)"
+                    + " channel_tenths,COALESCE(SUM(reserved_tenths),0) reserved_tenths FROM"
+                    + " income_entry WHERE member_id=?")
+            .param(member)
+            .query(IncomeTotals.class)
+            .single();
+    return new Wallet(balance, cap, entries, totals, income);
   }
 
   private void restock(String id) {
@@ -320,8 +421,19 @@ class Orders {
     if (o.paidAt() != null) return;
     if (!"WAIT_PAY".equals(o.status())) throw MallException.bad("订单已关闭");
     db.sql("UPDATE mall_order SET status='PAID',paid_at=?,eligible_at=?,payment_ref=? WHERE id=?")
-        .params(paidAt, paidAt + COOLING_MS, ref, id)
+        .params(paidAt, BusinessDay.settlementAt(paidAt), ref, id)
         .update();
+    long due = BusinessDay.settlementAt(paidAt);
+    if (clock.millis() >= due)
+      due =
+          Instant.ofEpochMilli(clock.millis())
+              .atZone(BusinessDay.ZONE)
+              .toLocalDate()
+              .plusDays(1)
+              .atStartOfDay(BusinessDay.ZONE)
+              .toInstant()
+              .toEpochMilli();
+    db.sql("INSERT INTO settlement_source(order_id,due_at) VALUES(?,?)").params(id, due).update();
     event(id, "PAID", "支付确认");
   }
 
@@ -340,6 +452,8 @@ class Orders {
     if (!"WAIT_PAY".equals(o.status())
         && !("GIFT".equals(o.kind()) && Set.of("PAID", "WAIT_VERIFY").contains(o.status())))
       throw MallException.bad("当前状态无法取消");
+    if (parcels(id).stream().anyMatch(p -> p.shippedAt() != null))
+      throw MallException.bad("商品正在配送，无法取消兑换");
     restock(id);
     if ("GIFT".equals(o.kind())) points(u.id(), o.points(), "取消兑换", "return:" + id);
     change(id, "CANCELED", u.name());
@@ -352,32 +466,106 @@ class Orders {
 
   @Transactional
   public boolean requestRefund(Identity u, String id) {
-    OrderRow o = load(id, true);
-    requireAccess(u, o);
-    if (Set.of("REFUND_REQUESTED", "REFUNDING", "REFUNDED").contains(o.status())) return false;
-    if (!"SALE".equals(o.kind()) || !Set.of("PAID", "SHIPPED", "DONE").contains(o.status()))
-      throw MallException.bad("当前订单无法申请退款");
-    change(id, "REFUND_REQUESTED", u.name());
-    return "PAID".equals(o.status()) && o.eligibleAt() != null && clock.millis() < o.eligibleAt();
+    return requestRefund(u, id, null);
   }
 
   @Transactional
-  public OrderRow beginRefund(String id) {
+  public boolean requestRefund(Identity u, String id, RefundForm form) {
+    long now = clock.millis();
     OrderRow o = load(id, true);
-    if ("REFUNDING".equals(o.status())) return o;
+    requireAccess(u, o);
+    String key = form == null ? "remaining" : "items:" + form.requestKey();
+    if (db.sql("SELECT COUNT(*) FROM sale_refund WHERE order_id=? AND request_key=?")
+            .params(id, key)
+            .query(Integer.class)
+            .single()
+        > 0) return false;
+    if (Set.of("REFUND_REQUESTED", "REFUNDING", "REFUNDED").contains(o.status())) {
+      if (form == null) return false;
+      throw MallException.bad("该订单已有退款记录或待处理的申请");
+    }
+    if (!"SALE".equals(o.kind()) || !Set.of("PAID", "SHIPPED", "DONE").contains(o.status()))
+      throw MallException.bad("当前订单无法申请退款");
+    if (o.paidAt() == null || now >= BusinessDay.refundUntil(o.paidAt()))
+      throw MallException.bad("已超过付款后 24 小时的退单期限");
+    Map<String, Integer> selected = new LinkedHashMap<>();
+    if (form != null)
+      for (var l : form.lines())
+        if (selected.put(l.itemId(), l.quantity()) != null) throw MallException.bad("请合并同一商品的退货数量");
+    var remaining =
+        db.sql(
+                "SELECT l.item_id,(l.quantity-COALESCE(r.quantity,0)) quantity,l.price_fen FROM"
+                    + " order_line l LEFT JOIN returned_line r ON r.order_id=l.order_id AND"
+                    + " r.item_id=l.item_id WHERE l.order_id=?")
+            .param(id)
+            .query(Refundable.class)
+            .list();
+    int total = 0, matched = 0;
+    for (var l : remaining) {
+      if (form == null && l.quantity() > 0) selected.put(l.itemId(), l.quantity());
+      var n = selected.get(l.itemId());
+      if (n == null) continue;
+      if (n < 1 || n > l.quantity()) throw MallException.bad("退货数量超过可退件数");
+      total += l.priceFen() * n;
+      matched++;
+    }
+    if (total == 0 || matched != selected.size()) throw MallException.bad("请选择本订单中可退的商品");
+    String ref = form == null && total == o.amountFen() ? id : Auth.id();
+    db.sql(
+            "INSERT INTO"
+                + " sale_refund(id,order_id,request_key,amount_fen,original_status,requested_at)"
+                + " VALUES(?,?,?,?,?,?)")
+        .params(ref, id, key, total, o.status(), now)
+        .update();
+    selected.forEach(
+        (item, count) ->
+            db.sql("INSERT INTO sale_refund_line VALUES(?,?,?)").params(ref, item, count).update());
+    db.sql("UPDATE mall_order SET refund_no=? WHERE id=?").params(ref, id).update();
+    change(id, "REFUND_REQUESTED", u.name());
+    return "PAID".equals(o.status()) && parcels(id).stream().noneMatch(p -> p.shippedAt() != null);
+  }
+
+  record Refundable(String itemId, int quantity, int priceFen) {}
+
+  record Transfer(String refundNo, int amountFen, int totalFen) {}
+
+  Transfer refundTransfer(String id) {
+    return db.sql(
+            "SELECT COALESCE(o.refund_no,o.id) refund_no,COALESCE(r.amount_fen,o.amount_fen)"
+                + " amount_fen,o.amount_fen total_fen FROM mall_order o LEFT JOIN sale_refund r ON"
+                + " r.id=o.refund_no WHERE o.id=?")
+        .param(id)
+        .query(Transfer.class)
+        .single();
+  }
+
+  @Transactional
+  public Transfer beginRefund(String id) {
+    var o = load(id, true);
+    if ("REFUNDING".equals(o.status())) return refundTransfer(id);
     if (!"REFUND_REQUESTED".equals(o.status())) throw MallException.bad("订单没有待处理退款");
-    db.sql("UPDATE mall_order SET status='REFUNDING',refund_no=? WHERE id=?")
-        .params(id, id)
+    db.sql("UPDATE mall_order SET status='REFUNDING',refund_no=COALESCE(refund_no,id) WHERE id=?")
+        .param(id)
         .update();
     event(id, "REFUNDING", "退款受理");
-    return o;
+    return refundTransfer(id);
   }
 
   @Transactional
   public void refunded(String id, int fen, String refundNo) {
-    OrderRow o = load(id, true);
-    if (!id.equals(refundNo) || fen != o.amountFen() || !"SALE".equals(o.kind()))
-      throw MallException.bad("退款信息不匹配");
+    var o = load(id, true);
+    if (!"SALE".equals(o.kind())) throw MallException.bad("退款信息不匹配");
+    var claim =
+        db.sql(
+                "SELECT id,amount_fen,requested_at,completed_at FROM sale_refund WHERE order_id=?"
+                    + " AND id=?")
+            .params(id, refundNo)
+            .query(RefundRecord.class)
+            .optional();
+    if (claim.isPresent() && claim.get().amountFen() == fen && claim.get().completedAt() != null)
+      return;
+    var x = refundTransfer(id);
+    if (!x.refundNo().equals(refundNo) || fen != x.amountFen()) throw MallException.bad("退款信息不匹配");
     if ("REFUNDED".equals(o.status())) return;
     if (!"REFUNDING".equals(o.status())) throw MallException.bad("退款状态不匹配");
     boolean shipped =
@@ -386,18 +574,115 @@ class Orders {
                 .query(Integer.class)
                 .single()
             > 0;
-    if (!shipped) restock(id);
-    change(id, "REFUNDED", "退款确认");
+    var shippedItems =
+        db.sql(
+                "SELECT l.item_id FROM parcel_line l JOIN order_parcel p ON p.order_id=l.order_id"
+                    + " AND p.merchant_id=l.merchant_id WHERE l.order_id=? AND p.shipped_at IS NOT"
+                    + " NULL")
+            .param(id)
+            .query(String.class)
+            .set();
+    var counts =
+        claim.isPresent()
+            ? db.sql("SELECT item_id,quantity FROM sale_refund_line WHERE refund_id=?")
+                .param(refundNo)
+                .query(RefundLine.class)
+                .list()
+            : lines(id).stream().map(l -> new RefundLine(l.itemId(), l.quantity())).toList();
+    for (var l : counts) {
+      if (!shipped && !shippedItems.contains(l.itemId()))
+        db.sql("UPDATE mall_item SET stock=stock+? WHERE id=?")
+            .params(l.quantity(), l.itemId())
+            .update();
+      db.sql(
+              "INSERT INTO returned_line(order_id,item_id,quantity) VALUES(?,?,?) ON DUPLICATE KEY"
+                  + " UPDATE quantity=quantity+?")
+          .params(id, l.itemId(), l.quantity(), l.quantity())
+          .update();
+    }
+    if (claim.isEmpty()) {
+      change(id, "REFUNDED", "退款确认");
+      return;
+    }
+    long now = clock.millis();
+    db.sql("UPDATE sale_refund SET completed_at=? WHERE id=?").params(now, refundNo).update();
+    int refunded =
+        db.sql(
+                "SELECT SUM(amount_fen) FROM sale_refund WHERE order_id=? AND completed_at IS NOT"
+                    + " NULL")
+            .param(id)
+            .query(Integer.class)
+            .single();
+    if (refunded == o.amountFen()) {
+      change(id, "REFUNDED", "退款确认");
+      return;
+    }
+    String original =
+        db.sql("SELECT original_status FROM sale_refund WHERE id=?")
+            .param(refundNo)
+            .query(String.class)
+            .single();
+    // A timely claim can finish after the original batch. Settle the retained merchandise once at
+    // the next midnight.
+    if (now >= o.eligibleAt()) {
+      long next =
+          clock
+              .instant()
+              .atZone(BusinessDay.ZONE)
+              .toLocalDate()
+              .plusDays(1)
+              .atStartOfDay(BusinessDay.ZONE)
+              .toInstant()
+              .toEpochMilli();
+      db.sql("UPDATE settlement_source SET due_at=? WHERE order_id=?").params(next, id).update();
+      db.sql("UPDATE mall_order SET eligible_at=? WHERE id=?").params(next, id).update();
+    }
+    event(id, "PARTIAL_REFUND", "部分退款完成");
+    if ("PAID".equals(original)
+        && parcels(id).stream().allMatch(p -> p.shippedAt() != null)
+        && !shippedItems.isEmpty()) original = "SHIPPED";
+    change(id, original, "剩余商品继续履约");
   }
 
   @Transactional
   public void ship(Identity u, String id, String tracking) {
+    ship(u, id, tracking, null);
+  }
+
+  @Transactional
+  public void ship(Identity u, String id, String tracking, String merchantId) {
+    if (!u.isAdmin() && !"MERCHANT".equals(u.role())) throw MallException.denied();
     OrderRow o = load(id, true);
-    if (!u.isAdmin()) throw MallException.denied();
+    var packages = parcels(id);
+    String owner = "MERCHANT".equals(u.role()) ? u.id() : merchantId;
+    if (owner == null && packages.size() == 1) owner = packages.getFirst().merchantId();
+    if (owner == null && packages.size() > 1) throw MallException.bad("请选择要发货的包裹");
+    if (owner != null) {
+      String key = owner;
+      var parcel =
+          packages.stream()
+              .filter(p -> p.merchantId().equals(key))
+              .findFirst()
+              .orElseThrow(MallException::missing);
+      if (parcel.shippedAt() != null
+          && parcel.tracking().equals(tracking == null ? "" : tracking.trim())) return;
+      if (parcel.shippedAt() != null) throw MallException.bad("该包裹已经发货");
+    }
     if (!"PAID".equals(o.status()) || !"SHIP".equals(o.method()))
       throw MallException.bad("订单当前不能发货");
     if (tracking == null || tracking.isBlank()) throw MallException.bad("请输入快递公司及单号");
-    db.sql("UPDATE mall_order SET tracking=? WHERE id=?").params(tracking.trim(), id).update();
+    if (owner != null) {
+      db.sql("UPDATE order_parcel SET tracking=?,shipped_at=? WHERE order_id=? AND merchant_id=?")
+          .params(tracking.trim(), clock.millis(), id, owner)
+          .update();
+      if (packages.stream().filter(p -> p.shippedAt() == null).count() > 1) {
+        event(id, "PARCEL_SHIPPED", u.name());
+        return;
+      }
+    }
+    db.sql("UPDATE mall_order SET tracking=? WHERE id=?")
+        .params(packages.size() > 1 ? "" : tracking.trim(), id)
+        .update();
     change(id, "SHIPPED", u.name());
   }
 

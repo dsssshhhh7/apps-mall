@@ -1,7 +1,7 @@
 import { Text, View } from '@tarojs/components'
 import { go, member, usePageData } from '../../api'
 import { dateTime, type Wallet } from '../../types'
-import { Empty, Notice } from '../../ui'
+import { Empty, Notice, Row } from '../../ui'
 export default function WalletPage() {
   const { data, error, refresh } = usePageData(() => member<Wallet>('/me/wallet'))
   if (!data || error) return <Notice error={error} retry={refresh} />
@@ -14,10 +14,34 @@ export default function WalletPage() {
       <View className="block">
         <Text className="itemname">有效套餐累计上限</Text>
         <View className="points gap">{data.capPoints.toLocaleString()} 积分</View>
+        <View className="gap">
+          累计已分 {data.totals.distributed.toLocaleString()} 分　剩余{' '}
+          {Math.max(0, data.capPoints - data.totals.distributed).toLocaleString()} 分
+        </View>
         <Text className="small">
-          付款满 24 小时且未退单后计入。998 元档每份上限 4,990
+          每笔付款可在 24 小时内退单。当天营业额在退单期结束后的 24:00 统一分红。998 元档每份上限 4,990
           积分，分满停止，复购新增额度。可用积分以实际入账为准。
         </Text>
+      </View>
+      <View className="section">分红与收益</View>
+      <View className="block">
+        <Row title="50% 渠道记录" end={(data.totals.channelTenths / 10).toLocaleString() + ' 分'} />
+        <Row title="20% 留存记录" end={(data.totals.reservedTenths / 10).toLocaleString() + ' 分'} />
+        {data.incomes.length ? (
+          data.incomes.map((x, i) => (
+            <View className="line" key={i}>
+              <View className="grow">
+                {x.reason}
+                <View className="small">
+                  {dateTime(x.dueAt)} · 可兑换 +{x.redeemable}
+                </View>
+              </View>
+              <Text className="points">+{x.gross}</Text>
+            </View>
+          ))
+        ) : (
+          <Empty>暂无分红与收益</Empty>
+        )}
       </View>
       <View className="section">积分明细</View>
       <View className="block">

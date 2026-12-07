@@ -2,12 +2,27 @@ import Taro from '@tarojs/taro'
 import { useCallback, useRef, useState } from 'react'
 import type { BuyLine } from './types'
 declare const API_BASE: string
-export const base = API_BASE.replace(/\/$/, '')
+export const base = (
+  (process.env.TARO_ENV === 'h5' && Taro.getStorageSync<string>('qiao.service')) ||
+  API_BASE
+).replace(/\/$/, '')
+export function configureService(value: string) {
+  const address = value.trim().replace(/\/$/, '')
+  if (!/^https:\/\/[\w.-]+(?::\d+)?$/.test(address) && address !== 'http://127.0.0.1:18326') {
+    tip('请填写商城的 HTTPS 地址')
+    return
+  }
+  if (address === base) return
+  for (const name of ['session', 'cart', 'checkout', 'address', 'selected-address', 'lastMember'])
+    Taro.removeStorageSync('qiao.' + name)
+  Taro.setStorageSync('qiao.service', address)
+  if (process.env.TARO_ENV === 'h5') window.location.reload()
+}
 export const media = (path: string) => (path ? base + path : '')
 export function tip(e: unknown) {
   Taro.showToast({ title: e instanceof Error ? e.message : String(e), icon: 'none', duration: 2400 })
 }
-interface Session {
+export interface Session {
   token: string
   user: { id: string; name: string }
 }
@@ -32,25 +47,42 @@ export async function request<T>(
     timeout: 12000,
     header: token ? { Authorization: 'Bearer ' + token } : {},
   })
-  if (res.statusCode === 401) Taro.removeStorageSync('qiao.session')
+  if (res.statusCode === 401 && token && Taro.getStorageSync<Session>('qiao.session')?.token === token)
+    Taro.removeStorageSync('qiao.session')
   if (res.statusCode < 200 || res.statusCode >= 300) throw new Error(res.data?.message || '服务暂时不可用')
   return res.data
 }
 export async function login(): Promise<Session> {
   const session = Taro.getStorageSync<Session>('qiao.session')
   if (session?.token) return session
+  if (process.env.TARO_ENV === 'h5' || Taro.getStorageSync('qiao.signed-out'))
+    throw new Error('请登录会员账号')
   if (!inFlight)
     inFlight = (async () => {
       const cfg = await info()
       const url = cfg.local ? '/auth/local-member' : '/auth/wechat'
       const body = cfg.local ? {} : { code: (await Taro.login()).code }
       const s = await request<Session>(url, 'POST', body)
-      Taro.setStorageSync('qiao.session', s)
+      rememberSession(s)
       return s
     })().finally(() => {
       inFlight = undefined
     })
   return inFlight
+}
+export function rememberSession(s: Session) {
+  const previous = Taro.getStorageSync('qiao.lastMember')
+  if (previous && previous !== s.user.id) {
+    for (const k of ['cart', 'checkout', 'address', 'selected-address']) Taro.removeStorageSync('qiao.' + k)
+  }
+  Taro.setStorageSync('qiao.lastMember', s.user.id)
+  Taro.setStorageSync('qiao.session', s)
+  Taro.removeStorageSync('qiao.signed-out')
+}
+export function clearSession() {
+  for (const k of ['session', 'cart', 'checkout', 'address', 'selected-address'])
+    Taro.removeStorageSync('qiao.' + k)
+  Taro.setStorageSync('qiao.signed-out', true)
 }
 export async function member<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: object) {
   return request<T>(path, method, body, (await login()).token)
@@ -121,6 +153,15 @@ export function checkout(lines: BuyLine[], fromCart = false, storeId = '') {
   return go('checkout')
 }
 export async function mapStore(s: { name: string; address: string; latitude: number; longitude: number }) {
+  if (process.env.TARO_ENV === 'h5' && (await import('./native.h5')).isAndroidApp()) {
+    const opened = await (await import('./native.h5')).openMap(s)
+    if (
+      !opened &&
+      (await Taro.showModal({ title: '未找到地图应用', content: s.address, confirmText: '复制地址' })).confirm
+    )
+      await Taro.setClipboardData({ data: s.address })
+    return
+  }
   await Taro.openLocation({
     name: s.name,
     address: s.address,

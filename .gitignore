@@ -3,6 +3,7 @@ node_modules/
 **/dist/
 **/target/
 .local/
+/artifacts/
 *.log
 .env
 .env.*

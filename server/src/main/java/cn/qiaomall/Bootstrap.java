@@ -29,6 +29,54 @@ class Bootstrap implements ApplicationRunner {
   @Override
   @Transactional
   public void run(ApplicationArguments args) {
+    if (db.sql("SELECT COUNT(*) FROM mall_schema_step WHERE name='settlement-clock-v2'")
+            .query(Integer.class)
+            .single()
+        == 0) {
+      // Historical eligible_at held the end of the rolling refund window.
+      var paid =
+          db.sql("SELECT id,paid_at FROM mall_order WHERE kind='SALE' AND paid_at IS NOT NULL")
+              .query((rs, i) -> Map.entry(rs.getString(1), rs.getLong(2)))
+              .list();
+      for (var row : paid)
+        db.sql("UPDATE mall_order SET eligible_at=? WHERE id=?")
+            .params(BusinessDay.settlementAt(row.getValue()), row.getKey())
+            .update();
+      db.sql("INSERT INTO mall_schema_step(name) VALUES('settlement-clock-v2')").update();
+    }
+    if (db.sql("SELECT COUNT(*) FROM mall_schema_step WHERE name='settlement-sources-v1'")
+            .query(Integer.class)
+            .single()
+        == 0) {
+      db.sql(
+              "INSERT INTO settlement_source(order_id,due_at) SELECT id,eligible_at FROM mall_order"
+                  + " WHERE kind='SALE' AND eligible_at IS NOT NULL")
+          .update();
+      db.sql("INSERT INTO mall_schema_step(name) VALUES('settlement-sources-v1')").update();
+    }
+    if (env.matchesProfiles("local"))
+      db.sql(
+              "INSERT INTO settlement_policy(effective_at,points_per_yuan,actor) VALUES(0,1,'本地试用')"
+                  + " ON DUPLICATE KEY UPDATE actor=actor")
+          .update();
+    int level = 0;
+    for (var tier : new TreeMap<>(Catalog.TIERS).entrySet())
+      db.sql(
+              "INSERT INTO tier_version(tier_yuan,effective_at,multiple,pool_level,actor)"
+                  + " VALUES(?,0,?,?,'初始档位') ON DUPLICATE KEY UPDATE tier_yuan=tier_yuan")
+          .params(tier.getKey(), tier.getValue(), ++level)
+          .update();
+    if (db.sql("SELECT COUNT(*) FROM mall_schema_step WHERE name='order-tier-v1'")
+            .query(Integer.class)
+            .single()
+        == 0) {
+      db.sql(
+              "INSERT INTO order_tier SELECT l.order_id,l.item_id,t.pool_level FROM order_line l"
+                  + " JOIN tier_version t ON l.price_fen=t.tier_yuan*100 AND t.effective_at=0 WHERE"
+                  + " l.cap_points>0")
+          .update();
+      db.sql("INSERT INTO mall_schema_step(name) VALUES('order-tier-v1')").update();
+    }
     String password = env.getProperty("mall.admin-password", "");
     if (!password.isBlank()
         && db.sql("SELECT COUNT(*) FROM mall_staff WHERE login='admin'")
@@ -94,6 +142,7 @@ class Bootstrap implements ApplicationRunner {
                   true,
                   i == 0 ? 998 : 0,
                   List.of(),
+                  null,
                   null)));
     catalog.saveItem(
         null,
@@ -110,6 +159,7 @@ class Bootstrap implements ApplicationRunner {
             true,
             0,
             List.of(),
+            null,
             null));
     catalog.saveItem(
         null,
@@ -126,6 +176,7 @@ class Bootstrap implements ApplicationRunner {
             true,
             0,
             List.of(lake, west, south),
+            null,
             null));
     catalog.saveItem(
         null,
@@ -142,6 +193,7 @@ class Bootstrap implements ApplicationRunner {
             true,
             0,
             List.of(lake, south),
+            null,
             null));
     catalog.saveHome(
         new HomeForm(items.getFirst(), "牦牛奶", "/media/reel.mp4", "/media/hero.webp", true, items));

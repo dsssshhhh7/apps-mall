@@ -45,7 +45,10 @@ export default function Stores() {
         <Text
           className="muted"
           onClick={() =>
-            Taro.getLocation({ type: 'gcj02' })
+            (process.env.TARO_ENV === 'h5'
+              ? import('../../native.h5').then((n) => n.locationForStores())
+              : Taro.getLocation({ type: 'gcj02' })
+            )
               .then(setPos)
               .catch(() => tip('可手动选城查看门店'))
           }

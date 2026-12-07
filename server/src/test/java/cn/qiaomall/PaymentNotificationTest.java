@@ -85,7 +85,7 @@ class PaymentNotificationTest {
                 "trade_state",
                 "SUCCESS",
                 "success_time",
-                "2026-12-07T20:00:00+08:00",
+                OffsetDateTime.now(ZoneOffset.ofHours(8)).minusMinutes(5).withNano(0).toString(),
                 "payer",
                 Map.of("openid", open),
                 "amount",
@@ -102,7 +102,11 @@ class PaymentNotificationTest {
     gateway.notify(good.headers(), good.body(), false);
     var order = orders.detail(member, id).order();
     assertThat(order.eligibleAt())
-        .isEqualTo(OffsetDateTime.parse("2026-12-08T20:00:00+08:00").toInstant().toEpochMilli());
+        .isEqualTo(
+            BusinessDay.settlementAt(
+                OffsetDateTime.parse((String) payment.get("success_time"))
+                    .toInstant()
+                    .toEpochMilli()));
     assertThat(orders.detail(member, id).events())
         .filteredOn(e -> e.status().equals("PAID"))
         .hasSize(1);

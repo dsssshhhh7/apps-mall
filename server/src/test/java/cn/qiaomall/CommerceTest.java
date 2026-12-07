@@ -59,6 +59,7 @@ class CommerceTest {
 
   @BeforeEach
   void scenario() {
+    clock.time.set(Instant.parse("2026-12-07T07:00:00Z").toEpochMilli());
     user = auth.memberSession("test-" + Auth.id()).user();
     orders.grant(user.id(), new PointGrant(3300, "期初余额", Auth.id()), admin);
     milk = catalog.items("SALE", true, "牦牛奶").getFirst();
@@ -76,11 +77,12 @@ class CommerceTest {
   }
 
   @Test
-  void eligibilityStartsAtExact24HoursAndRepurchaseAddsOnlyNewQuota() {
+  void eligibilityStartsAtSecondMidnightAndRepurchaseAddsOnlyNewQuota() {
     String order = orders.checkout(user, buy(Auth.id(), milk, 2, null));
     pay.start(user, order);
     OrderRow paid = orders.detail(user, order).order();
-    assertThat(paid.eligibleAt() - paid.paidAt()).isEqualTo(Orders.COOLING_MS);
+    assertThat(paid.refundUntil()).isEqualTo(Instant.parse("2026-12-08T07:00:00Z").toEpochMilli());
+    assertThat(paid.eligibleAt()).isEqualTo(Instant.parse("2026-12-08T16:00:00Z").toEpochMilli());
     clock.time.set(paid.eligibleAt() - 1);
     assertThat(orders.wallet(user.id()).capPoints()).isZero();
     clock.time.incrementAndGet();
@@ -88,9 +90,37 @@ class CommerceTest {
     String again = orders.checkout(user, buy(Auth.id(), milk, 1, null));
     pay.start(user, again);
     assertThat(orders.wallet(user.id()).capPoints()).isEqualTo(9980);
-    clock.time.addAndGet(Orders.COOLING_MS);
+    clock.time.set(orders.detail(user, again).order().eligibleAt());
     assertThat(orders.wallet(user.id()).capPoints()).isEqualTo(14970);
     assertThat(orders.wallet(user.id()).balance()).isEqualTo(3300);
+  }
+
+  @Test
+  void allPaymentsOnOneShanghaiDaySettleTogetherAfterTheirIndividualRefundWindows() {
+    long midnight = Instant.parse("2026-12-06T16:00:00Z").toEpochMilli();
+    long next = midnight + Duration.ofDays(1).toMillis();
+    long payout = Instant.parse("2026-12-08T16:00:00Z").toEpochMilli();
+    assertThat(BusinessDay.settlementAt(midnight)).isEqualTo(payout);
+    assertThat(BusinessDay.settlementAt(next - 1)).isEqualTo(payout);
+    assertThat(BusinessDay.settlementAt(next)).isEqualTo(payout + Duration.ofDays(1).toMillis());
+    clock.time.set(next - 1);
+    String before = orders.checkout(user, buy(Auth.id(), milk, 1, null));
+    pay.start(user, before);
+    String exact = orders.checkout(user, buy(Auth.id(), milk, 1, null));
+    pay.start(user, exact);
+    orders.ship(admin, before, "快递 01");
+    long deadline = orders.detail(user, before).order().refundUntil();
+    clock.time.set(deadline - 1);
+    assertThat(orders.requestRefund(user, before)).isFalse();
+    clock.time.set(deadline);
+    assertThatThrownBy(() -> orders.requestRefund(user, exact)).hasMessageContaining("24 小时");
+    assertThat(orders.detail(user, exact).order().status()).isEqualTo("PAID");
+    assertThat(orders.wallet(user.id()).capPoints()).isZero();
+    clock.time.set(payout);
+    assertThat(orders.wallet(user.id()).capPoints()).isEqualTo(4990);
+    assertThat(orders.requestRefund(user, before)).isFalse();
+    pay.submitRefund(before);
+    assertThat(orders.detail(user, before).order().status()).isEqualTo("REFUNDED");
   }
 
   @Test
@@ -104,7 +134,7 @@ class CommerceTest {
     pay.submitRefund(id);
     orders.refunded(id, o.amountFen(), id);
     assertThat(catalog.item(milk.id(), false).stock()).isEqualTo(stock);
-    clock.time.addAndGet(Orders.COOLING_MS);
+    clock.time.set(o.eligibleAt());
     assertThat(orders.wallet(user.id()).capPoints()).isZero();
     assertThat(orders.detail(user, id).order().status()).isEqualTo("REFUNDED");
   }

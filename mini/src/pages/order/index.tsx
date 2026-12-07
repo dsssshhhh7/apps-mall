@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import Taro from '@tarojs/taro'
 import { Button, Image, Text, View } from '@tarojs/components'
 import { info, mapStore, media, member, request, tip, useAction, usePageData } from '../../api'
@@ -19,17 +20,67 @@ export default function Order() {
     config: await info(),
   }))
   const action = useAction()
+  const [choosing, choose] = useState(false),
+    [quantities, setQuantities] = useState<Record<string, number>>({})
+  const [returnKey, setReturnKey] = useState('')
+  const [now, setNow] = useState(Date.now)
+  const deadline = data?.d.order.refundUntil
+  Taro.useDidShow(() => setNow(Date.now()))
+  useEffect(() => {
+    if (!deadline) return
+    setNow(Date.now())
+    const wait = deadline - Date.now()
+    if (wait <= 0) return
+    const timer = setTimeout(() => setNow(Date.now()), wait)
+    return () => clearTimeout(timer)
+  }, [deadline])
   if (!data || error) return <Notice error={error} retry={refresh} />
   const { d, config } = data,
     o = d.order,
-    eligible = d.lines.reduce((s, l) => s + l.capPoints, 0)
+    eligible = d.lines.reduce(
+      (s, l) =>
+        s +
+        (l.capPoints / l.quantity) *
+          (l.quantity - (d.returned?.find((r) => r.itemId === l.itemId)?.quantity || 0)),
+      0,
+    )
   async function invoke(key: string, title: string) {
     const answer = await Taro.showModal({
       title,
-      content: key === 'refund' ? '本次申请整单退款。' : '确认进行此操作？',
+      content: key === 'refund' ? '本次申请退回本单所有剩余可退商品。' : '确认进行此操作？',
     })
     if (!answer.confirm) return
     await member(path + '/actions', 'POST', { action: key })
+    await refresh()
+  }
+  const left = (itemId: string, qty: number) =>
+    qty - (d.returned?.find((r) => r.itemId === itemId)?.quantity || 0)
+  const canRefund =
+    o.kind === 'SALE' &&
+    !!o.refundUntil &&
+    now < o.refundUntil &&
+    ['PAID', 'SHIPPED', 'DONE'].includes(o.status)
+  async function submitPartial() {
+    const lines = Object.entries(quantities)
+      .filter(([, n]) => n > 0)
+      .map(([itemId, quantity]) => ({ itemId, quantity }))
+    if (!lines.length) {
+      tip('请选择要退的商品数量')
+      return
+    }
+    const total = d.lines.reduce((sum, l) => sum + l.priceFen * (quantities[l.itemId] || 0), 0)
+    if (
+      !(
+        await Taro.showModal({
+          title: '确认退货',
+          content: '本次申请退回 ' + (total / 100).toFixed(2) + ' 元。',
+        })
+      ).confirm
+    )
+      return
+    await member(path + '/returns', 'POST', { requestKey: returnKey, lines })
+    choose(false)
+    setQuantities({})
     await refresh()
   }
   async function pay() {
@@ -88,7 +139,11 @@ export default function Order() {
             <View className="small">{o.address}</View>
           </>
         )}
-        {o.tracking && <Row title="物流" end={o.tracking} />}
+        {d.parcels?.length > 1
+          ? d.parcels.map((p) => (
+              <Row key={p.merchantId} title={p.merchantName} end={p.tracking || '待发货'} />
+            ))
+          : o.tracking && <Row title="物流" end={o.tracking} />}
       </View>
       <View className="block">
         {d.lines.map((l) => (
@@ -106,12 +161,12 @@ export default function Order() {
           订单号　{o.id}
         </Text>
         <View className="small">下单　{dateTime(o.createdAt)}</View>
+        {o.refundUntil && <View className="small">退单截止　{dateTime(o.refundUntil)}（北京时间）</View>}
         {eligible > 0 &&
           o.eligibleAt != null &&
           !['REFUNDED', 'REFUND_REQUESTED', 'REFUNDING'].includes(o.status) && (
             <View className="small gap">
-              本单套餐上限 {eligible.toLocaleString()} 积分。付款满 24 小时（{dateTime(o.eligibleAt)}
-              ）后计入有效订单。
+              本单套餐上限 {eligible.toLocaleString()} 积分。所属营业日在 {dateTime(o.eligibleAt)} 统一结算。
             </View>
           )}
       </View>
@@ -121,13 +176,28 @@ export default function Order() {
           <Row key={i} title={labels[e.status]} end={dateTime(e.occurredAt)} />
         ))}
       </View>
+      {!!d.refunds?.length && (
+        <View className="block">
+          <Text className="itemname">退款记录</Text>
+          {d.refunds.map((r) => (
+            <Row
+              key={r.id}
+              title={(r.completedAt ? '已退回' : '申请中') + ' ¥' + (r.amountFen / 100).toFixed(2)}
+              end={dateTime(r.requestedAt)}
+            />
+          ))}
+        </View>
+      )}
       <View className="vert">
         {o.status === 'WAIT_PAY' && (
           <Button className="primary" disabled={action.busy} onClick={() => action.run(pay)}>
             {config.local ? '本地测试支付' : '微信支付'}
           </Button>
         )}
-        {(o.status === 'WAIT_PAY' || (o.kind === 'GIFT' && ['PAID', 'WAIT_VERIFY'].includes(o.status))) && (
+        {(o.status === 'WAIT_PAY' ||
+          (o.kind === 'GIFT' &&
+            ['PAID', 'WAIT_VERIFY'].includes(o.status) &&
+            !d.parcels?.some((p) => p.shippedAt))) && (
           <Button
             className="ghost"
             disabled={action.busy}
@@ -138,7 +208,7 @@ export default function Order() {
             取消{o.kind === 'GIFT' ? '兑换' : '订单'}
           </Button>
         )}
-        {o.kind === 'SALE' && ['PAID', 'SHIPPED', 'DONE'].includes(o.status) && (
+        {canRefund && (
           <Button
             className="ghost"
             disabled={action.busy}
@@ -146,6 +216,56 @@ export default function Order() {
           >
             申请退款
           </Button>
+        )}
+        {canRefund && d.lines.reduce((sum, l) => sum + left(l.itemId, l.quantity), 0) > 1 && (
+          <Button
+            className="ghost"
+            disabled={action.busy}
+            onClick={() => {
+              if (!choosing) {
+                setReturnKey(Date.now().toString(36) + Math.random().toString(36).slice(2))
+                setQuantities({})
+              }
+              choose(!choosing)
+            }}
+          >
+            {choosing ? '收起选项' : '选择部分商品退单'}
+          </Button>
+        )}
+        {canRefund && choosing && (
+          <View className="block">
+            {d.lines
+              .filter((l) => left(l.itemId, l.quantity) > 0)
+              .map((l) => (
+                <View className="between gap" key={l.itemId}>
+                  <Text>{l.name}</Text>
+                  <View className="flex">
+                    <Button
+                      size="mini"
+                      disabled={!quantities[l.itemId]}
+                      onClick={() =>
+                        setQuantities({ ...quantities, [l.itemId]: (quantities[l.itemId] || 0) - 1 })
+                      }
+                    >
+                      −
+                    </Button>
+                    <Text>{quantities[l.itemId] || 0}</Text>
+                    <Button
+                      size="mini"
+                      disabled={(quantities[l.itemId] || 0) >= left(l.itemId, l.quantity)}
+                      onClick={() =>
+                        setQuantities({ ...quantities, [l.itemId]: (quantities[l.itemId] || 0) + 1 })
+                      }
+                    >
+                      +
+                    </Button>
+                  </View>
+                </View>
+              ))}
+            <Button className="primary gap" disabled={action.busy} onClick={() => action.run(submitPartial)}>
+              提交所选退单
+            </Button>
+          </View>
         )}
         {o.status === 'SHIPPED' && (
           <Button

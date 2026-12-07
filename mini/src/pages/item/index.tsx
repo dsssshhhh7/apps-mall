@@ -72,7 +72,19 @@ export default function Product() {
             </Picker>
           )}
         </View>
-        {gift && <Text className="small">兑换只使用可兑换积分，本单不参与分红。</Text>}
+        {gift && (
+          <View className="small">
+            兑换只使用可兑换积分，本单不参与分红。
+            {data.wallet && (
+              <View>
+                可用 {data.wallet.balance.toLocaleString()} 积分
+                {tooFew
+                  ? '，还差 ' + (i.points * count - data.wallet.balance).toLocaleString() + ' 积分'
+                  : ''}
+              </View>
+            )}
+          </View>
+        )}
       </View>
       <View className="sticky">
         {!gift && (

@@ -56,8 +56,29 @@ class Catalog {
 
   static final Map<Integer, Integer> TIERS = Map.of(998, 5, 2998, 6, 4998, 7, 14998, 8, 29998, 9);
 
+  record Tier(int tierYuan, int multiple, int poolLevel) {}
+
+  Map<Integer, Tier> tiers() {
+    var active = new LinkedHashMap<Integer, Tier>();
+    db.sql(
+            "SELECT t.tier_yuan,t.multiple,t.pool_level FROM tier_version t WHERE"
+                + " t.effective_at=(SELECT MAX(v.effective_at) FROM tier_version v WHERE"
+                + " v.tier_yuan=t.tier_yuan AND v.effective_at<=?) ORDER BY t.tier_yuan")
+        .param(clock.millis())
+        .query(Tier.class)
+        .list()
+        .forEach(t -> active.put(t.tierYuan(), t));
+    return active;
+  }
+
   @Transactional
   public String saveItem(String id, ItemForm f) {
+    validateItem(f);
+    for (String storeId : new HashSet<>(f.storeIds())) store(storeId);
+    return writeItem(id, f);
+  }
+
+  void validateItem(ItemForm f) {
     if (f.kind().equals("SALE")) {
       if (f.points() != 0 || !f.method().equals("SHIP") || !f.storeIds().isEmpty())
         throw MallException.bad("自营商品使用人民币并快递发货");
@@ -66,10 +87,19 @@ class Catalog {
     if (f.method().equals("SHIP") != f.storeIds().isEmpty())
       throw MallException.bad("到店项目必须指定适用门店，快递项目无需选店");
     if (f.tierYuan() != 0
-        && (!TIERS.containsKey(f.tierYuan()) || f.priceFen() != f.tierYuan() * 100))
+        && (!tiers().containsKey(f.tierYuan()) || f.priceFen() != f.tierYuan() * 100))
       throw MallException.bad("套餐档位与售价不匹配");
+    if (f.merchantId() != null
+        && (!f.method().equals("SHIP")
+            || db.sql("SELECT COUNT(*) FROM mall_merchant WHERE id=?")
+                    .param(f.merchantId())
+                    .query(Integer.class)
+                    .single()
+                == 0)) throw MallException.bad("请选择有效的快递发货商家");
     Media.check(f.image(), false);
-    for (String storeId : new HashSet<>(f.storeIds())) store(storeId);
+  }
+
+  String writeItem(String id, ItemForm f) {
     if (id == null) {
       id = Auth.id();
       db.sql(
@@ -116,6 +146,9 @@ class Catalog {
       if (changed == 0) throw MallException.bad("库存已发生变化，请重新打开商品");
       db.sql("DELETE FROM item_store WHERE item_id=?").param(id).update();
     }
+    db.sql("DELETE FROM item_merchant WHERE item_id=?").param(id).update();
+    if (f.merchantId() != null)
+      db.sql("INSERT INTO item_merchant VALUES(?,?)").params(id, f.merchantId()).update();
     for (String storeId : new HashSet<>(f.storeIds()))
       db.sql("INSERT INTO item_store(item_id,store_id) VALUES(?,?)").params(id, storeId).update();
     return id;

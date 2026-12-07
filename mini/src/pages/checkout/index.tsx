@@ -1,8 +1,16 @@
 import { useState } from 'react'
 import Taro from '@tarojs/taro'
 import { Button, Image, Input, Picker, Text, View } from '@tarojs/components'
-import { info, member, media, request, saveCart, tip, useAction, usePageData } from '../../api'
-import { type BuyLine, type Store, type Wallet, yuan, itemPrice, delivery } from '../../types'
+import { go, info, member, media, request, saveCart, tip, useAction, usePageData } from '../../api'
+import {
+  type Address as SavedAddress,
+  type BuyLine,
+  type Store,
+  type Wallet,
+  yuan,
+  itemPrice,
+  delivery,
+} from '../../types'
 import { Empty, Notice, Row } from '../../ui'
 interface Draft {
   lines: BuyLine[]
@@ -25,6 +33,16 @@ export default function Checkout() {
     const config = await info()
     if (!draft?.lines?.length) return { stores: [], wallet: undefined, config }
     const i = draft.lines[0].item
+    if (i.method === 'SHIP') {
+      const selected = Taro.getStorageSync<SavedAddress>('qiao.selected-address')
+      if (selected) {
+        setPlace(selected)
+        Taro.removeStorageSync('qiao.selected-address')
+      } else if (!place.receiver && !place.address) {
+        const saved = await member<SavedAddress[]>('/me/addresses')
+        if (saved[0]) setPlace(saved[0])
+      }
+    }
     let stores: Store[] = []
     if (i.method !== 'SHIP') {
       const [all, detail] = await Promise.all([
@@ -71,7 +89,14 @@ export default function Checkout() {
   return (
     <View className="pad">
       <View className="block">
-        <Text className="itemname">{ship ? '收货地址' : '领取门店'}</Text>
+        <View className="between">
+          <Text className="itemname">{ship ? '收货地址' : '领取门店'}</Text>
+          {ship && (
+            <Text className="points" onClick={() => go('addresses', { choose: '1' })}>
+              从地址簿选择 ›
+            </Text>
+          )}
+        </View>
         {ship ? (
           <>
             {(
