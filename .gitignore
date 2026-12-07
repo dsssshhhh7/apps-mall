@@ -1,0 +1,13 @@
+node_modules/
+.swc/
+**/dist/
+**/target/
+.local/
+*.log
+.env
+.env.*
+!*.example
+project.private.config.json
+*.tsbuildinfo
+/奇奥商城-产品设计/
+/奇奥商城-产品设计.zip

@@ -1,0 +1,276 @@
+page {
+  background: #f6f7f5;
+  color: #172e32;
+  font:
+    30rpx/1.5 -apple-system,
+    BlinkMacSystemFont,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
+}
+button {
+  font: inherit;
+  margin: 0;
+  border-radius: 16rpx;
+  background: #fff;
+  color: inherit;
+}
+button:after {
+  border: 0;
+}
+button[disabled] {
+  opacity: 0.5;
+}
+.pad {
+  padding: 28rpx 30rpx 54rpx;
+}
+.section {
+  font-size: 36rpx;
+  font-weight: 700;
+  margin: 32rpx 0 18rpx;
+}
+.heading {
+  font-size: 44rpx;
+  font-weight: 700;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20rpx;
+}
+.tile,
+.block,
+.store {
+  background: white;
+  border-radius: 26rpx;
+  overflow: hidden;
+}
+.tilepic {
+  display: block;
+  width: 100%;
+  height: 310rpx;
+}
+.tilebody {
+  display: flex;
+  flex-direction: column;
+  gap: 5rpx;
+  padding: 15rpx 21rpx 20rpx;
+}
+.itemname {
+  font-size: 31rpx;
+  font-weight: 600;
+}
+.price {
+  color: #8f5016;
+  font-weight: bold;
+}
+.points {
+  color: #085b60;
+  font-weight: bold;
+}
+.small,
+.muted {
+  font-size: 25rpx;
+  color: #52676a;
+}
+.line,
+.between,
+.flex,
+.chips {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+.between,
+.line {
+  justify-content: space-between;
+}
+.line {
+  padding: 24rpx 0;
+  border-bottom: 1rpx solid #e3eae8;
+}
+.line:last-child {
+  border: 0;
+}
+.block,
+.store {
+  padding: 26rpx;
+  margin-bottom: 20rpx;
+}
+.notice {
+  color: #627376;
+  text-align: center;
+  padding: 66rpx 12rpx;
+}
+.primary,
+.ghost {
+  border-radius: 50rpx;
+  padding: 18rpx 28rpx;
+  font-size: 29rpx;
+  text-align: center;
+  line-height: 1.55;
+}
+.primary {
+  background: #085b60;
+  color: white;
+}
+.ghost {
+  background: #e2efec;
+  color: #085b60;
+}
+.rowbtn {
+  flex: 1;
+}
+.gap {
+  margin-top: 20rpx;
+}
+.hero {
+  position: relative;
+  height: 420rpx;
+  border-radius: 32rpx;
+  overflow: hidden;
+  background: #24494e;
+}
+.hero video,
+.hero image {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.herocta {
+  position: absolute;
+  bottom: 26rpx;
+  left: 26rpx;
+  font-size: 27rpx;
+  background: #14373bd9;
+  color: white;
+  border-radius: 40rpx;
+  padding: 9rpx 22rpx;
+}
+.links {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 18rpx;
+}
+.links > view {
+  flex: 1;
+  border-radius: 20rpx;
+  background: white;
+  padding: 20rpx 18rpx;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  font-weight: 600;
+}
+.shortcut {
+  width: 54rpx;
+  height: 54rpx;
+  background: #ecf3ef;
+  padding: 10rpx;
+  border-radius: 18rpx;
+}
+.wallet {
+  background: linear-gradient(110deg, #123f46, #085b60);
+  color: white;
+  border-radius: 28rpx;
+  padding: 30rpx;
+  margin-bottom: 22rpx;
+}
+.balance {
+  font-size: 60rpx;
+  font-weight: 650;
+  display: block;
+}
+.field {
+  border-radius: 14rpx;
+  background: #f3f6f5;
+  padding: 18rpx 20rpx;
+  margin: 9rpx 0 18rpx;
+  min-height: 45rpx;
+  font-size: 29rpx;
+}
+.search {
+  flex: 1;
+  border-radius: 18rpx;
+  background: white;
+  padding: 15rpx 20rpx;
+}
+.chips {
+  flex-wrap: wrap;
+  margin: 20rpx 0;
+}
+.chip {
+  font-size: 25rpx;
+  background: white;
+  color: #52676a;
+  padding: 9rpx 20rpx;
+  border-radius: 30rpx;
+}
+.chip.on {
+  background: #085b60;
+  color: white;
+}
+.productHero {
+  height: 590rpx;
+  width: 100%;
+  display: block;
+}
+.album {
+  width: 100%;
+  height: 290rpx;
+  border-radius: 18rpx;
+  display: block;
+  margin-bottom: 17rpx;
+}
+.sticky {
+  position: sticky;
+  bottom: 0;
+  background: #fff;
+  padding: 18rpx 26rpx calc(18rpx + env(safe-area-inset-bottom));
+  border-top: 1rpx solid #dce6e3;
+  display: flex;
+  align-items: center;
+  gap: 15rpx;
+}
+.thumb {
+  width: 115rpx;
+  height: 115rpx;
+  flex: none;
+  border-radius: 15rpx;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.vert {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+.qty {
+  display: flex;
+  align-items: center;
+  gap: 22rpx;
+}
+.qty button {
+  padding: 0 15rpx;
+  background: #f0f5f3;
+  line-height: 1.55;
+}
+.badge {
+  color: #085b60;
+  background: #e0efea;
+  font-size: 24rpx;
+  padding: 3rpx 12rpx;
+  border-radius: 9rpx;
+}
+.code {
+  font-size: 40rpx;
+  font-weight: 700;
+  letter-spacing: 3rpx;
+  color: #085b60;
+  display: block;
+  text-align: center;
+  padding: 20rpx 0;
+  word-break: break-all;
+}

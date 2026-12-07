@@ -1,0 +1,205 @@
+package cn.qiaomall;
+
+import static cn.qiaomall.Models.*;
+
+import java.time.Clock;
+import java.util.*;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+class Catalog {
+  final JdbcClient db;
+  private final Clock clock;
+
+  Catalog(JdbcClient db, Clock clock) {
+    this.db = db;
+    this.clock = clock;
+  }
+
+  List<Item> items(String kind, boolean publicOnly, String keyword) {
+    return db.sql(
+            "SELECT * FROM mall_item WHERE kind=? AND (?=FALSE OR listed=TRUE) AND name LIKE ?"
+                + " ORDER BY created_at DESC,id")
+        .params(kind, publicOnly, "%" + keyword + "%")
+        .query(Item.class)
+        .list();
+  }
+
+  Item item(String id, boolean publicOnly) {
+    return db.sql("SELECT * FROM mall_item WHERE id=? AND (?=FALSE OR listed=TRUE)")
+        .params(id, publicOnly)
+        .query(Item.class)
+        .optional()
+        .orElseThrow(MallException::missing);
+  }
+
+  List<Store> stores() {
+    return db.sql("SELECT * FROM mall_store ORDER BY city,name").query(Store.class).list();
+  }
+
+  List<String> storeIds(String id) {
+    return db.sql("SELECT store_id FROM item_store WHERE item_id=? ORDER BY store_id")
+        .param(id)
+        .query(String.class)
+        .list();
+  }
+
+  Store store(String id) {
+    return db.sql("SELECT * FROM mall_store WHERE id=?")
+        .param(id)
+        .query(Store.class)
+        .optional()
+        .orElseThrow(MallException::missing);
+  }
+
+  static final Map<Integer, Integer> TIERS = Map.of(998, 5, 2998, 6, 4998, 7, 14998, 8, 29998, 9);
+
+  @Transactional
+  public String saveItem(String id, ItemForm f) {
+    if (f.kind().equals("SALE")) {
+      if (f.points() != 0 || !f.method().equals("SHIP") || !f.storeIds().isEmpty())
+        throw MallException.bad("自营商品使用人民币并快递发货");
+    } else if (f.priceFen() != 0 || f.points() <= 0 || f.tierYuan() != 0)
+      throw MallException.bad("兑换项目需要正整数积分价");
+    if (f.method().equals("SHIP") != f.storeIds().isEmpty())
+      throw MallException.bad("到店项目必须指定适用门店，快递项目无需选店");
+    if (f.tierYuan() != 0
+        && (!TIERS.containsKey(f.tierYuan()) || f.priceFen() != f.tierYuan() * 100))
+      throw MallException.bad("套餐档位与售价不匹配");
+    Media.check(f.image(), false);
+    for (String storeId : new HashSet<>(f.storeIds())) store(storeId);
+    if (id == null) {
+      id = Auth.id();
+      db.sql(
+              "INSERT INTO"
+                  + " mall_item(name,spec,description,image,price_fen,points,stock,method,listed,tier_yuan,kind,created_at,id)"
+                  + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+          .params(
+              f.name(),
+              f.spec(),
+              f.description(),
+              f.image(),
+              f.priceFen(),
+              f.points(),
+              f.stock(),
+              f.method(),
+              f.listed(),
+              f.tierYuan(),
+              f.kind(),
+              clock.millis(),
+              id)
+          .update();
+    } else {
+      if (!item(id, false).kind().equals(f.kind())) throw MallException.bad("商品类型不可更改");
+      if (f.expectedStock() == null) throw MallException.bad("编辑时需要原库存，请刷新商品");
+      int changed =
+          db.sql(
+                  "UPDATE mall_item SET"
+                      + " name=?,spec=?,description=?,image=?,price_fen=?,points=?,stock=?,method=?,listed=?,tier_yuan=?"
+                      + " WHERE id=? AND stock=?")
+              .params(
+                  f.name(),
+                  f.spec(),
+                  f.description(),
+                  f.image(),
+                  f.priceFen(),
+                  f.points(),
+                  f.stock(),
+                  f.method(),
+                  f.listed(),
+                  f.tierYuan(),
+                  id,
+                  f.expectedStock())
+              .update();
+      if (changed == 0) throw MallException.bad("库存已发生变化，请重新打开商品");
+      db.sql("DELETE FROM item_store WHERE item_id=?").param(id).update();
+    }
+    for (String storeId : new HashSet<>(f.storeIds()))
+      db.sql("INSERT INTO item_store(item_id,store_id) VALUES(?,?)").params(id, storeId).update();
+    return id;
+  }
+
+  String saveStore(String id, StoreForm f) {
+    Media.check(f.image(), false);
+    if (id == null) {
+      id = Auth.id();
+      db.sql(
+              "INSERT INTO mall_store(name,city,address,hours,latitude,longitude,image,id)"
+                  + " VALUES(?,?,?,?,?,?,?,?)")
+          .params(
+              f.name(),
+              f.city(),
+              f.address(),
+              f.hours(),
+              f.latitude(),
+              f.longitude(),
+              f.image(),
+              id)
+          .update();
+    } else {
+      store(id);
+      db.sql(
+              "UPDATE mall_store SET name=?,city=?,address=?,hours=?,latitude=?,longitude=?,image=?"
+                  + " WHERE id=?")
+          .params(
+              f.name(),
+              f.city(),
+              f.address(),
+              f.hours(),
+              f.latitude(),
+              f.longitude(),
+              f.image(),
+              id)
+          .update();
+    }
+    return id;
+  }
+
+  Home home(boolean publicOnly) {
+    Banner b =
+        db.sql("SELECT item_id,title,video,poster,enabled FROM home_content WHERE id=1")
+            .query(Banner.class)
+            .optional()
+            .orElse(new Banner(null, "", "", "", false));
+    if (publicOnly
+        && (!b.enabled()
+            || b.itemId() == null
+            || db.sql("SELECT COUNT(*) FROM mall_item WHERE id=? AND listed=TRUE")
+                    .param(b.itemId())
+                    .query(Integer.class)
+                    .single()
+                == 0)) b = new Banner(null, "", "", "", false);
+    var items =
+        db.sql(
+                "SELECT i.* FROM featured_item f JOIN mall_item i ON i.id=f.item_id WHERE (?=FALSE"
+                    + " OR i.listed=TRUE) ORDER BY f.sort_order")
+            .param(publicOnly)
+            .query(Item.class)
+            .list();
+    return new Home(b, items);
+  }
+
+  @Transactional
+  public void saveHome(HomeForm f) {
+    if (f.enabled() && (f.itemId() == null || f.video().isBlank()))
+      throw MallException.bad("请选择视频及关联商品");
+    if (f.itemId() != null && !item(f.itemId(), false).kind().equals("SALE"))
+      throw MallException.bad("请选择自营商品");
+    Media.check(f.poster(), false);
+    Media.check(f.video(), true);
+    db.sql("DELETE FROM home_content WHERE id=1").update();
+    db.sql("INSERT INTO home_content(id,item_id,title,video,poster,enabled) VALUES(1,?,?,?,?,?)")
+        .params(f.itemId(), f.title(), f.video(), f.poster(), f.enabled())
+        .update();
+    db.sql("DELETE FROM featured_item").update();
+    int pos = 0;
+    for (String id : new LinkedHashSet<>(f.featuredIds())) {
+      if (!item(id, false).kind().equals("SALE")) throw MallException.bad("精选只支持自营商品");
+      db.sql("INSERT INTO featured_item(item_id,sort_order) VALUES(?,?)")
+          .params(id, pos++)
+          .update();
+    }
+  }
+}

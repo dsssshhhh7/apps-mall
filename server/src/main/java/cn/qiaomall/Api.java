@@ -1,0 +1,246 @@
+package cn.qiaomall;
+
+import static cn.qiaomall.Models.*;
+
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.validation.Valid;
+import java.util.*;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api")
+class Api {
+  private final Auth auth;
+  private final Catalog catalog;
+  private final Orders orders;
+  private final Payments pay;
+  private final JdbcClient db;
+
+  Api(Auth auth, Catalog catalog, Orders orders, Payments pay, JdbcClient db) {
+    this.auth = auth;
+    this.catalog = catalog;
+    this.orders = orders;
+    this.pay = pay;
+    this.db = db;
+  }
+
+  @GetMapping("/info")
+  Map<String, Object> info() {
+    return Map.of("local", "LOCAL".equals(pay.mode()), "payment", pay.mode());
+  }
+
+  @GetMapping("/home")
+  Home home() {
+    return catalog.home(true);
+  }
+
+  @GetMapping("/items")
+  List<Item> items(
+      @RequestParam(defaultValue = "SALE") String kind, @RequestParam(defaultValue = "") String q) {
+    return catalog.items(kind, true, q);
+  }
+
+  @GetMapping("/items/{id}")
+  Map<String, Object> item(@PathVariable String id) {
+    return Map.of("item", catalog.item(id, true), "storeIds", catalog.storeIds(id));
+  }
+
+  @GetMapping("/stores")
+  List<Store> stores() {
+    return catalog.stores();
+  }
+
+  @GetMapping("/stores/{id}")
+  Map<String, Object> store(@PathVariable String id) {
+    return Map.of(
+        "store",
+        catalog.store(id),
+        "items",
+        db.sql(
+                "SELECT i.* FROM item_store s JOIN mall_item i ON s.item_id=i.id WHERE s.store_id=?"
+                    + " AND i.listed=TRUE ORDER BY i.created_at DESC")
+            .param(id)
+            .query(Item.class)
+            .list());
+  }
+
+  @GetMapping("/me")
+  Identity me(HttpServletRequest r) {
+    return auth.member(r);
+  }
+
+  @GetMapping("/me/wallet")
+  Wallet wallet(HttpServletRequest r) {
+    return orders.wallet(auth.member(r).id());
+  }
+
+  @PostMapping("/me/orders")
+  Map<String, String> checkout(HttpServletRequest r, @Valid @RequestBody Checkout f) {
+    return Map.of("id", orders.checkout(auth.member(r), f));
+  }
+
+  @GetMapping("/me/orders")
+  List<Orders.Summary> myOrders(
+      HttpServletRequest r,
+      @RequestParam(defaultValue = "") String status,
+      @RequestParam(defaultValue = "0") int page) {
+    return orders.list(auth.member(r), status, "", page, false);
+  }
+
+  @GetMapping("/me/orders/{id}")
+  OrderDetail detail(HttpServletRequest r, @PathVariable String id) {
+    return orders.detail(auth.member(r), id);
+  }
+
+  @PostMapping("/me/orders/{id}/pay")
+  Map<String, String> start(HttpServletRequest r, @PathVariable String id) {
+    return pay.start(auth.member(r), id);
+  }
+
+  @PostMapping("/me/orders/{id}/actions")
+  OrderDetail action(HttpServletRequest r, @PathVariable String id, @Valid @RequestBody Action f) {
+    Identity u = auth.member(r);
+    switch (f.action()) {
+      case "cancel" -> pay.cancel(u, id);
+      case "receive" -> orders.receive(u, id);
+      case "sync" -> pay.sync(u, id);
+      case "refund" -> {
+        if (orders.requestRefund(u, id)) pay.submitRefund(id);
+      }
+      default -> throw MallException.bad("未知订单操作");
+    }
+    return orders.detail(u, id);
+  }
+
+  @GetMapping("/admin/me")
+  Identity adminMe(HttpServletRequest r) {
+    return auth.staff(r);
+  }
+
+  @GetMapping("/admin/items")
+  List<Item> catalog(
+      HttpServletRequest r,
+      @RequestParam(defaultValue = "SALE") String kind,
+      @RequestParam(defaultValue = "") String q) {
+    auth.admin(r);
+    return catalog.items(kind, false, q);
+  }
+
+  @GetMapping("/admin/items/{id}")
+  Map<String, Object> editItem(HttpServletRequest r, @PathVariable String id) {
+    auth.admin(r);
+    return Map.of("item", catalog.item(id, false), "storeIds", catalog.storeIds(id));
+  }
+
+  @PostMapping({"/admin/items", "/admin/items/{id}"})
+  Map<String, String> save(
+      HttpServletRequest r,
+      @PathVariable(required = false) String id,
+      @Valid @RequestBody ItemForm f) {
+    auth.admin(r);
+    return Map.of("id", catalog.saveItem(id, f));
+  }
+
+  @PostMapping({"/admin/stores", "/admin/stores/{id}"})
+  Map<String, String> saveStore(
+      HttpServletRequest r,
+      @PathVariable(required = false) String id,
+      @Valid @RequestBody StoreForm f) {
+    auth.admin(r);
+    return Map.of("id", catalog.saveStore(id, f));
+  }
+
+  @GetMapping("/admin/home")
+  Home editHome(HttpServletRequest r) {
+    auth.admin(r);
+    return catalog.home(false);
+  }
+
+  @PostMapping("/admin/home")
+  void saveHome(HttpServletRequest r, @Valid @RequestBody HomeForm f) {
+    auth.admin(r);
+    catalog.saveHome(f);
+  }
+
+  @GetMapping("/admin/orders")
+  List<Orders.Summary> orders(
+      HttpServletRequest r,
+      @RequestParam(defaultValue = "") String status,
+      @RequestParam(defaultValue = "") String q,
+      @RequestParam(defaultValue = "0") int page,
+      @RequestParam(defaultValue = "false") boolean pickup) {
+    return orders.list(auth.staff(r), status, q, page, pickup);
+  }
+
+  @GetMapping("/admin/orders/{id}")
+  OrderDetail staffOrder(HttpServletRequest r, @PathVariable String id) {
+    return orders.detail(auth.staff(r), id);
+  }
+
+  @PostMapping("/admin/orders/{id}/actions")
+  OrderDetail handleOrder(
+      HttpServletRequest r, @PathVariable String id, @Valid @RequestBody Action f) {
+    Identity u = auth.staff(r);
+    switch (f.action()) {
+      case "ship" -> orders.ship(u, id, f.value());
+      case "verify" -> orders.verify(u, id, f.value());
+      case "refund" -> {
+        if (!u.isAdmin()) throw MallException.denied();
+        pay.submitRefund(id);
+      }
+      default -> throw MallException.bad("未知操作");
+    }
+    return orders.detail(u, id);
+  }
+
+  @GetMapping("/admin/members")
+  List<Member> members(
+      HttpServletRequest r,
+      @RequestParam(defaultValue = "") String q,
+      @RequestParam(defaultValue = "0") int page) {
+    auth.admin(r);
+    return db.sql(
+            "SELECT id,name,points,created_at FROM mall_member WHERE name LIKE ? OR id=? ORDER BY"
+                + " created_at DESC,id LIMIT 30 OFFSET ?")
+        .params("%" + q + "%", q, Math.clamp((long) page, 0, 100000) * 30)
+        .query(Member.class)
+        .list();
+  }
+
+  @GetMapping("/admin/members/{id}/wallet")
+  Wallet account(HttpServletRequest r, @PathVariable String id) {
+    auth.admin(r);
+    return orders.wallet(id);
+  }
+
+  @PostMapping("/admin/members/{id}/points")
+  Wallet grant(HttpServletRequest r, @PathVariable String id, @Valid @RequestBody PointGrant f) {
+    orders.grant(id, f, auth.admin(r));
+    return orders.wallet(id);
+  }
+
+  @GetMapping("/admin/clerks")
+  List<Map<String, Object>> clerks(HttpServletRequest r) {
+    auth.admin(r);
+    return db.sql(
+            "SELECT s.login,s.name,t.name AS store FROM mall_staff s JOIN mall_store t ON"
+                + " t.id=s.store_id ORDER BY t.name,s.login")
+        .query()
+        .listOfRows();
+  }
+
+  @PostMapping("/admin/clerks")
+  void newClerk(HttpServletRequest r, @Valid @RequestBody ClerkForm f) {
+    auth.admin(r);
+    catalog.store(f.storeId());
+    try {
+      db.sql("INSERT INTO mall_staff(id,login,password_hash,name,store_id) VALUES(?,?,?,?,?)")
+          .params(Auth.id(), f.login(), auth.hashPassword(f.password()), f.name(), f.storeId())
+          .update();
+    } catch (DuplicateKeyException e) {
+      throw MallException.bad("账号名称已使用");
+    }
+  }
+}

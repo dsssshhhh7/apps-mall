@@ -1,0 +1,63 @@
+export default defineAppConfig({
+  pages: [
+    'pages/home/index',
+    'pages/shop/index',
+    'pages/redeem/index',
+    'pages/stores/index',
+    'pages/mine/index',
+    'pages/item/index',
+    'pages/cart/index',
+    'pages/checkout/index',
+    'pages/orders/index',
+    'pages/order/index',
+    'pages/wallet/index',
+    'pages/benefits/index',
+    'pages/store/index',
+  ],
+  window: {
+    navigationBarTitleText: '奇奥商城',
+    navigationBarBackgroundColor: '#ffffff',
+    navigationBarTextStyle: 'black',
+    backgroundColor: '#f6f7f5',
+  },
+  permission: { 'scope.userLocation': { desc: '用于查看附近社区店和导航' } },
+  requiredPrivateInfos: ['getLocation'],
+  tabBar: {
+    color: '#647474',
+    selectedColor: '#085b60',
+    backgroundColor: '#ffffff',
+    borderStyle: 'white',
+    list: [
+      {
+        pagePath: 'pages/home/index',
+        text: '首页',
+        iconPath: 'assets/home.png',
+        selectedIconPath: 'assets/home-on.png',
+      },
+      {
+        pagePath: 'pages/shop/index',
+        text: '购物',
+        iconPath: 'assets/shop.png',
+        selectedIconPath: 'assets/shop-on.png',
+      },
+      {
+        pagePath: 'pages/redeem/index',
+        text: '兑换',
+        iconPath: 'assets/gift.png',
+        selectedIconPath: 'assets/gift-on.png',
+      },
+      {
+        pagePath: 'pages/stores/index',
+        text: '社区店',
+        iconPath: 'assets/store.png',
+        selectedIconPath: 'assets/store-on.png',
+      },
+      {
+        pagePath: 'pages/mine/index',
+        text: '我的',
+        iconPath: 'assets/me.png',
+        selectedIconPath: 'assets/me-on.png',
+      },
+    ],
+  },
+})

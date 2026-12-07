@@ -1,0 +1,18 @@
+{
+  "name": "qiao-mall",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "mini",
+    "admin"
+  ],
+  "scripts": {
+    "build:mini": "npm run build --workspace mini",
+    "dev:mini": "npm run dev --workspace mini",
+    "build:admin": "npm run build --workspace admin",
+    "typecheck": "npm run check --workspaces --if-present"
+  },
+  "devDependencies": {
+    "miniprogram-automator": "^0.13.0"
+  }
+}

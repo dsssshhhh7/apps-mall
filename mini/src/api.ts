@@ -1,0 +1,134 @@
+import Taro from '@tarojs/taro'
+import { useCallback, useRef, useState } from 'react'
+import type { BuyLine } from './types'
+declare const API_BASE: string
+export const base = API_BASE.replace(/\/$/, '')
+export const media = (path: string) => (path ? base + path : '')
+export function tip(e: unknown) {
+  Taro.showToast({ title: e instanceof Error ? e.message : String(e), icon: 'none', duration: 2400 })
+}
+interface Session {
+  token: string
+  user: { id: string; name: string }
+}
+let inFlight: Promise<Session> | undefined
+let settings: Promise<{ local: boolean; payment: string }> | undefined
+export function info() {
+  return (settings ??= request<{ local: boolean; payment: string }>('/info').catch((e) => {
+    settings = undefined
+    throw e
+  }))
+}
+export async function request<T>(
+  path: string,
+  method: 'GET' | 'POST' = 'GET',
+  data?: object,
+  token?: string,
+): Promise<T> {
+  const res = await Taro.request<T & { message?: string }>({
+    url: base + '/api' + path,
+    method,
+    data,
+    timeout: 12000,
+    header: token ? { Authorization: 'Bearer ' + token } : {},
+  })
+  if (res.statusCode === 401) Taro.removeStorageSync('qiao.session')
+  if (res.statusCode < 200 || res.statusCode >= 300) throw new Error(res.data?.message || '服务暂时不可用')
+  return res.data
+}
+export async function login(): Promise<Session> {
+  const session = Taro.getStorageSync<Session>('qiao.session')
+  if (session?.token) return session
+  if (!inFlight)
+    inFlight = (async () => {
+      const cfg = await info()
+      const url = cfg.local ? '/auth/local-member' : '/auth/wechat'
+      const body = cfg.local ? {} : { code: (await Taro.login()).code }
+      const s = await request<Session>(url, 'POST', body)
+      Taro.setStorageSync('qiao.session', s)
+      return s
+    })().finally(() => {
+      inFlight = undefined
+    })
+  return inFlight
+}
+export async function member<T>(path: string, method: 'GET' | 'POST' = 'GET', body?: object) {
+  return request<T>(path, method, body, (await login()).token)
+}
+export function usePageData<T>(fetcher: () => Promise<T>) {
+  const ref = useRef(fetcher)
+  ref.current = fetcher
+  const next = useRef(0)
+  const [data, set] = useState<T>()
+  const [error, setError] = useState('')
+  const refresh = useCallback(async () => {
+    const id = ++next.current
+    setError('')
+    try {
+      const result = await ref.current()
+      if (id === next.current) set(result)
+    } catch (e) {
+      if (id === next.current) setError(e instanceof Error ? e.message : '无法连接商城，请检查网络')
+    }
+  }, [])
+  Taro.useDidShow(() => {
+    void refresh()
+  })
+  return { data, error, refresh }
+}
+export function useAction() {
+  const running = useRef(false)
+  const [busy, set] = useState(false)
+  return {
+    busy,
+    run: async (fn: () => Promise<void>) => {
+      if (running.current) return
+      running.current = true
+      set(true)
+      try {
+        await fn()
+      } catch (e) {
+        tip(e)
+      } finally {
+        running.current = false
+        set(false)
+      }
+    },
+  }
+}
+export const go = (page: string, params: Record<string, string> = {}) =>
+  Taro.navigateTo({
+    url:
+      '/pages/' +
+      page +
+      '/index?' +
+      Object.entries(params)
+        .map(([k, v]) => k + '=' + encodeURIComponent(v))
+        .join('&'),
+  })
+export const tab = (page: string) => Taro.switchTab({ url: '/pages/' + page + '/index' })
+export const cart = (): BuyLine[] => Taro.getStorageSync<BuyLine[]>('qiao.cart') || []
+export function saveCart(lines: BuyLine[]) {
+  Taro.setStorageSync('qiao.cart', lines)
+}
+export function checkout(lines: BuyLine[], fromCart = false, storeId = '') {
+  Taro.setStorageSync('qiao.checkout', {
+    lines,
+    fromCart,
+    storeId,
+    requestKey: Date.now().toString(36) + Math.random().toString(36).slice(2),
+  })
+  return go('checkout')
+}
+export async function mapStore(s: { name: string; address: string; latitude: number; longitude: number }) {
+  await Taro.openLocation({
+    name: s.name,
+    address: s.address,
+    latitude: s.latitude,
+    longitude: s.longitude,
+    scale: 16,
+  }).catch(async () => {
+    const r = await Taro.showModal({ title: '暂时无法打开地图', content: s.address, confirmText: '复制地址' })
+    if (r.confirm) await Taro.setClipboardData({ data: s.address })
+  })
+}
