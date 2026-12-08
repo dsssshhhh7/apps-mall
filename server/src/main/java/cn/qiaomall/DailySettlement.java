@@ -17,7 +17,15 @@ class DailySettlement {
   final Clock clock;
   final TransactionTemplate tx;
 
-  DailySettlement(JdbcClient db, Orders orders, Clock clock, TransactionTemplate tx) {
+  final SalesCommissions commissions;
+
+  DailySettlement(
+      JdbcClient db,
+      Orders orders,
+      Clock clock,
+      TransactionTemplate tx,
+      SalesCommissions commissions) {
+    this.commissions = commissions;
     this.db = db;
     this.orders = orders;
     this.clock = clock;
@@ -25,7 +33,13 @@ class DailySettlement {
   }
 
   record Lot(
-      String orderId, String itemId, String memberId, int poolLevel, int quantity, long room) {}
+      String orderId,
+      String itemId,
+      String memberId,
+      int poolLevel,
+      int priceFen,
+      int quantity,
+      long room) {}
 
   record Approved(String id, String memberId, String kind, long points, String reason) {}
 
@@ -86,13 +100,17 @@ class DailySettlement {
               .query(Long.class)
               .single()
           == 0) {
+        db.sql(
+                """
+                INSERT INTO settlement_order(due_at,order_id,amount_fen,refund_fen,net_fen,status)
+                SELECT ?,q.id,q.amount_fen,q.refunded,CASE WHEN q.status IN ('PAID','SHIPPED','DONE') THEN q.amount_fen-q.refunded ELSE 0 END,q.status
+                 FROM (SELECT o.id,o.amount_fen,o.status,COALESCE((SELECT SUM(r.amount_fen) FROM sale_refund r WHERE r.order_id=o.id AND r.completed_at IS NOT NULL),CASE WHEN o.status='REFUNDED' THEN o.amount_fen ELSE 0 END) refunded
+                  FROM settlement_source s JOIN mall_order o ON o.id=s.order_id WHERE s.due_at=?) q
+                """)
+            .params(slot, slot)
+            .update();
         long fen =
-            db.sql(
-                    "SELECT COALESCE(SUM(o.amount_fen-COALESCE((SELECT SUM(r.amount_fen) FROM"
-                        + " sale_refund r WHERE r.order_id=o.id AND r.completed_at IS NOT"
-                        + " NULL),0)),0) FROM settlement_source s JOIN mall_order o ON"
-                        + " o.id=s.order_id WHERE s.due_at=? AND o.status IN"
-                        + " ('PAID','SHIPPED','DONE')")
+            db.sql("SELECT COALESCE(SUM(net_fen),0) FROM settlement_order WHERE due_at=?")
                 .param(slot)
                 .query(Long.class)
                 .single();
@@ -150,7 +168,7 @@ class DailySettlement {
     var lots =
         db.sql(
                 """
-                SELECT l.order_id,l.item_id,o.member_id,t.pool_level,(l.quantity-COALESCE(r.quantity,0)) quantity,l.cap_points-COALESCE(r.quantity,0)*(l.cap_points/l.quantity)-COALESCE(a.awarded,0) room
+                SELECT l.order_id,l.item_id,o.member_id,t.pool_level,l.price_fen,(l.quantity-COALESCE(r.quantity,0)) quantity,l.cap_points-COALESCE(r.quantity,0)*(l.cap_points/l.quantity)-COALESCE(a.awarded,0) room
                 FROM settlement_source s JOIN mall_order o ON o.id=s.order_id JOIN order_line l ON l.order_id=o.id
                   JOIN order_tier t ON t.order_id=l.order_id AND t.item_id=l.item_id
                   LEFT JOIN returned_line r ON r.order_id=l.order_id AND r.item_id=l.item_id
@@ -217,11 +235,23 @@ class DailySettlement {
                     + " UPDATE awarded=awarded+?")
             .params(l.orderId(), l.itemId(), gains[i], gains[i])
             .update();
+        db.sql("INSERT INTO pool_allocation VALUES(?,?,?,?)")
+            .params(slot, l.orderId(), l.itemId(), gains[i])
+            .update();
         members.merge(l.memberId(), gains[i], Long::sum);
       }
     members.forEach(
         (member, gross) ->
             credit(member, "POOL", gross, "营业日套餐分红", slot, "p:" + slot + ":" + member, true));
+    for (var award : commissions.calculate(slot, lots, members))
+      credit(
+          award.memberId(),
+          "SALES",
+          award.gross(),
+          "营业日销售提成",
+          slot,
+          "s:" + slot + ":" + award.memberId(),
+          award.split());
     return members.values().stream().mapToLong(Long::longValue).sum();
   }
 
@@ -233,7 +263,7 @@ class DailySettlement {
       long previous =
           db.sql(
                   "SELECT COALESCE(SUM(gross),0) FROM income_entry WHERE member_id=? AND"
-                      + " kind='POOL'")
+                      + " channel_tenths>0")
               .param(member)
               .query(Long.class)
               .single();

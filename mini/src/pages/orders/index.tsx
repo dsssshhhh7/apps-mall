@@ -20,9 +20,9 @@ export default function Orders() {
   }
   const { data, error, refresh } = usePageData(() => fetchPage(filter, 0))
   return (
-    <View className="pad">
+    <View className="pad ordersPage">
       <View className="chips">
-        {['', ...Object.keys(labels)].map((s) => (
+        {['', 'WAIT_PAY', 'PAID', 'SHIPPED', 'WAIT_VERIFY', 'DONE', 'AFTERSALE', 'CANCELED'].map((s) => (
           <Text
             key={s}
             className={'chip ' + (s === filter ? 'on' : '')}
@@ -32,7 +32,7 @@ export default function Orders() {
               })
             }
           >
-            {labels[s] || '全部'}
+            {s === 'AFTERSALE' ? '售后退款' : labels[s] || '全部'}
           </Text>
         ))}
       </View>
@@ -40,10 +40,10 @@ export default function Orders() {
         <Notice error={error} retry={refresh} />
       ) : rows.length ? (
         rows.map((o) => (
-          <View className="block" key={o.id} onClick={() => go('order', { id: o.id })}>
+          <View className="block orderCard" key={o.id} onClick={() => go('order', { id: o.id })}>
             <View className="between small">
               <Text>{o.kind === 'SALE' ? '公司自营' : '积分兑换'}</Text>
-              <Text className="points">{labels[o.status]}</Text>
+              <Text className={'statusText state'+o.status}>{labels[o.status]}</Text>
             </View>
             <View className="flex gap">
               <Image className="thumb" src={media(o.image)} />
@@ -54,7 +54,7 @@ export default function Orders() {
                 </Text>
               </View>
             </View>
-            <View className="between gap">
+            <View className="between gap orderFoot">
               <Text className="small">查看详情 ›</Text>
               <Text>{amount(o)}</Text>
             </View>

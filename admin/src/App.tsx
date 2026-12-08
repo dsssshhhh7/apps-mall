@@ -40,8 +40,10 @@ import {
   PanelLeft,
   CalendarDays,
 } from 'lucide-react'
-import { Settlements } from './Settlements'
+import { SettlementCenter } from './SettlementCenter'
 import { MerchantOrders, MerchantAccounts } from './MerchantDesk'
+import { StoreReconciliation } from './StoreReconciliation'
+import { VoucherScanner } from './VoucherScanner'
 import { PointReview } from './PointReview'
 import { MemberBook } from './MemberBook'
 import './styles.css'
@@ -60,6 +62,7 @@ type Panel =
   | 'dispatch'
   | 'settlements'
   | 'review'
+  | 'reconcile'
 const sections: [string, [Panel, string][]][] = [
   [
     '商城运营',
@@ -75,6 +78,7 @@ const sections: [string, [Panel, string][]][] = [
     [
       ['stores', '社区门店'],
       ['verify', '门店核销'],
+      ['reconcile', '门店对账'],
       ['clerks', '店员账号'],
       ['merchants', '发货商家'],
       ['dispatch', '商家发货'],
@@ -93,6 +97,7 @@ const sections: [string, [Panel, string][]][] = [
 const menuIcons = {
   settlements: CalendarDays,
   review: BookOpen,
+  reconcile: ReceiptText,
   merchants: StoreIcon,
   dispatch: Package,
   orders: ReceiptText,
@@ -158,6 +163,8 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
   return (
     <>
       <Header title={verify ? '门店核销' : '订单管理'} />
+      {verify && session()?.user.role === 'CLERK' && <VoucherScanner open={open} />}
+
       {!verify && (
         <div className="orderMetrics">
           {[
@@ -173,7 +180,7 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
           ))}
         </div>
       )}
-      <div className="surface">
+      <div className="surface ordersTable">
         <form
           className="tools"
           onSubmit={(e) => {
@@ -230,12 +237,13 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
               heads={['商品 / 订单号', '会员', '金额 / 积分', '领取方式', '状态', '操作']}
               rows={result.data.map((o) => ({
                 key: o.id,
+                onOpen: () => open({ page: 'order', id: o.id }),
                 cells: [
                   <Cell image={o.image} title={o.itemName} sub={o.id} />,
                   o.memberName,
                   <b>{amount(o)}</b>,
                   o.storeName || delivery[o.method],
-                  <span className="pill">{labels[o.status]}</span>,
+                  <span className={'pill state'+o.status}>{labels[o.status]}</span>,
                   act('查看', () => open({ page: 'order', id: o.id })),
                 ],
               }))}
@@ -676,10 +684,11 @@ export default function App() {
     [page, setPage] = useState<Panel>(() => {
       const panel = location.hash.slice(1)
       if (session()?.user.role === 'FINANCE')
-        return ['people', 'settlements', 'review'].includes(panel) ? (panel as Panel) : 'review'
+        return ['people', 'settlements', 'review', 'reconcile'].includes(panel) ? (panel as Panel) : 'review'
       if (session()?.user.role === 'MERCHANT') return 'dispatch'
       if (panel === 'dispatch' && session()?.user.role === 'ADMIN') return 'orders'
-      if (session()?.user.role === 'CLERK') return panel === 'stores' ? 'stores' : 'verify'
+      if (session()?.user.role === 'CLERK')
+        return panel === 'stores' || panel === 'reconcile' ? panel : 'verify'
       return Object.hasOwn(titles, panel) ? (panel as Panel) : 'orders'
     }),
     [editor, setEditor] = useState<Editor | null>(null),
@@ -733,10 +742,10 @@ export default function App() {
               s.user.role === 'ADMIN'
                 ? key !== 'dispatch'
                 : s.user.role === 'FINANCE'
-                  ? ['people', 'settlements', 'review'].includes(key)
+                  ? ['people', 'settlements', 'review', 'reconcile'].includes(key)
                   : s.user.role === 'MERCHANT'
                     ? key === 'dispatch'
-                    : ['stores', 'verify'].includes(key),
+                    : ['stores', 'verify', 'reconcile'].includes(key),
             )
             return allowed.length ? (
               <section key={group}>
@@ -808,11 +817,13 @@ export default function App() {
             退出登录
           </button>
         </header>
-        <article key={page}>
-          {page === 'review' ? (
+        <article key={page} data-panel={page}>
+          {page === 'reconcile' ? (
+            <StoreReconciliation user={s.user} />
+          ) : page === 'review' ? (
             <PointReview admin={s.user.role === 'ADMIN'} />
           ) : page === 'settlements' ? (
-            <Settlements />
+            <SettlementCenter />
           ) : page === 'dispatch' ? (
             <MerchantOrders />
           ) : page === 'merchants' ? (
@@ -838,6 +849,7 @@ export default function App() {
         <EditorPanel
           key={editor.page + editor.id}
           editor={editor}
+          openOrder={(id) => setEditor({ page: 'order', id })}
           user={s.user}
           close={() => setEditor(null)}
           done={done}

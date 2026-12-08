@@ -1,3 +1,112 @@
+.openRow {
+  cursor: pointer;
+}
+.openRow:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: -2px;
+}
+.ordersTable tr > :nth-child(3) {
+  text-align: right;
+}
+.ordersTable .cell > div {
+  min-width: 0;
+}
+.ordersTable .cell img {
+  flex: none;
+}
+.ordersTable .cell small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .ordersTable .scroll table {
+    display: block;
+    min-width: 0;
+  }
+  .ordersTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ordersTable tbody {
+    display: block;
+  }
+  .ordersTable tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ordersTable td {
+    border: 0;
+    padding: 0;
+  }
+  .ordersTable td:nth-child(1) {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .ordersTable td:nth-child(2),
+  .ordersTable td:nth-child(4) {
+    display: none;
+  }
+  .ordersTable td:nth-child(3) {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .ordersTable td:nth-child(5) {
+    grid-column: 1;
+    grid-row: 2;
+    margin-left: 53px;
+  }
+  .ordersTable td:nth-child(6) {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+  }
+  .ordersTable td:only-child {
+    grid-column: 1 / -1;
+  }
+  .ordersTable .cell small {
+    max-width: 145px;
+  }
+  .ordersTable .cell img {
+    width: 36px;
+    height: 36px;
+  }
+}
+.scanPreview {
+  width: min(360px, 100%);
+  margin-top: 12px;
+  border-radius: 10px;
+  background: #152f27;
+}
+.surface .actions {
+  flex-wrap: wrap;
+}
+.settlementTabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--line);
+}
+.settlementTabs button {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 13px;
+  color: var(--muted);
+}
+.settlementTabs .active {
+  border-bottom-color: var(--forest);
+  color: var(--forest);
+  font-weight: 650;
+}
 .bookMetrics {
   display: grid;
   grid-template-columns: 1.35fr 1fr 1fr;
@@ -65,9 +174,9 @@
   color: #68796e;
 }
 .bookMetric.featuredMetric {
-  background: #154b3e;
+  background: var(--deep);
   color: white;
-  border-color: #154b3e;
+  border-color: var(--deep);
 }
 .featuredMetric .metricLabel,
 .featuredMetric .metricNumber span {
@@ -75,24 +184,6 @@
 }
 .featuredMetric .metricLabel svg {
   color: #e0ce9a;
-}
-.rings {
-  position: absolute;
-  right: -49px;
-  bottom: -113px;
-  width: 192px;
-  height: 220px;
-  border-radius: 50%;
-  transform: rotate(32deg);
-  border: 1px solid #d4d8a44d;
-  box-shadow:
-    0 0 0 10px #154b3e,
-    0 0 0 11px #d4d8a43b,
-    0 0 0 22px #154b3e,
-    0 0 0 23px #d4d8a438,
-    0 0 0 35px #154b3e,
-    0 0 0 36px #d4d8a42b;
-  z-index: -1;
 }
 .tableBar,
 .bookFoot,
@@ -391,3 +482,17 @@
     padding-inline: 12px;
   }
 }
+
+article[data-panel] .cell b {font-weight:610;}
+[data-panel=sale] .cell img,[data-panel=gifts] .cell img,[data-panel=stores] .cell img {width:54px;height:54px;object-fit:cover;border-radius:6px;}
+[data-panel=sale] td:nth-child(2),[data-panel=gifts] td:nth-child(2),[data-panel=dispatch] td:first-child {font-variant-numeric:tabular-nums;}
+[data-panel=content] .featured {padding-block:9px;border-bottom:1px solid var(--line);}
+[data-panel=verify] .scanPreview {object-fit:cover;max-height:280px;}
+[data-panel=settlements] form.surface,[data-panel=review] form.surface {max-width:850px;}
+[data-panel=rules] input[type=number] {text-align:right;}
+[data-panel] .surface:has(table) .tools {background:#fffefa;}
+.pill.stateWAIT_PAY,.pill.statePAID,.pill.stateWAIT_VERIFY {background:#f6edd8;color:#765520;}
+.pill.stateREFUND_REQUESTED,.pill.stateREFUNDING {background:#fae8e0;color:#963d28;}
+.pill.stateCANCELED,.pill.stateREFUNDED {background:#ebede8;color:#566357;}
+.metricNumber {font-variant-numeric:tabular-nums;}
+@media (prefers-reduced-motion: reduce){button {transition:none;}}

@@ -68,7 +68,18 @@ export interface Line {
   quantity: number
   capPoints: number
 }
+export interface ItemOptions {
+  packList:string
+  styleCode: string
+  validDays: number
+  certificateNo: string
+  certificateImage: string
+}
 export interface OrderDetail {
+  pickupStore?:Store|null
+  serverTime:number
+  kits: {itemId:string;contents:string}[]
+  voucherExpiresAt: number | null
   order: Order
   lines: Line[]
   refunds: { id: string; amountFen: number; requestedAt: number; completedAt: number | null }[]
@@ -92,6 +103,7 @@ export interface Wallet {
   capPoints: number
   totals: { distributed: number; channelTenths: number; reservedTenths: number }
   incomes: {
+    referenceId: string
     kind: string
     gross: number
     redeemable: number

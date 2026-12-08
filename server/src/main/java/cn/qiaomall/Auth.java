@@ -119,18 +119,25 @@ class Auth {
 
   @Transactional
   public Session memberSession(String openId) {
+    var member = memberForOpenId(openId, null);
+    return session(new Identity(member.id(), member.name(), "MEMBER", null));
+  }
+
+  Member memberForOpenId(String openId, String initialName) {
     String candidate = id();
     db.sql(
             "INSERT INTO mall_member(id,open_id,name,points,created_at) VALUES(?,?,?,0,?) ON"
                 + " DUPLICATE KEY UPDATE open_id=open_id")
-        .params(candidate, openId, "会员" + candidate.substring(0, 5), clock.millis())
+        .params(
+            candidate,
+            openId,
+            initialName == null ? "会员" + candidate.substring(0, 5) : initialName,
+            clock.millis())
         .update();
-    Member member =
-        db.sql("SELECT id,name,points,created_at FROM mall_member WHERE open_id=?")
-            .param(openId)
-            .query(Member.class)
-            .single();
-    return session(new Identity(member.id(), member.name(), "MEMBER", null));
+    return db.sql("SELECT id,name,points,created_at FROM mall_member WHERE open_id=?")
+        .param(openId)
+        .query(Member.class)
+        .single();
   }
 
   record Staff(String id, String name, String storeId, String passwordHash, String role) {}

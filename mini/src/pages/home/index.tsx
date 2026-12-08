@@ -1,9 +1,97 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import Taro from '@tarojs/taro'
-import { Image, Text, Video, View } from '@tarojs/components'
+import { Button, Image, Text, Video, View } from '@tarojs/components'
 import { go, media, request, tab, usePageData } from '../../api'
-import { Notice, Tiles } from '../../ui'
+import { Icon, Notice, Tiles } from '../../ui'
 import type { Home as Content } from '../../types'
+
+function HomeVideo({ banner, visible }: { banner: Content['banner']; visible: boolean }) {
+  const [onScreen, setOnScreen] = useState(true)
+  const [playback, setPlayback] = useState<'poster' | 'playing' | 'paused' | 'failed'>('poster')
+  const pausedByMember = useRef(false)
+  const context = useRef<Taro.VideoContext>()
+  const active = visible && onScreen
+  const control = useCallback((play: boolean) => {
+    if (process.env.TARO_ENV === 'h5') {
+      const video = document.querySelector<HTMLVideoElement>('#showcase video')
+      if (play) void video?.play().catch(() => {})
+      else video?.pause()
+      return
+    }
+    const player = (context.current ??= Taro.createVideoContext('showcase', Taro.getCurrentInstance().page ?? undefined))
+    if (play) player.play()
+    else player.pause()
+  }, [])
+
+  useEffect(() => {
+    if (!visible) return
+    if (process.env.TARO_ENV === 'h5') {
+      const hero = document.querySelector('.hero')
+      if (!hero || typeof IntersectionObserver === 'undefined') return
+      const observer = new IntersectionObserver(([entry]) => setOnScreen(entry.isIntersecting))
+      observer.observe(hero)
+      return () => observer.disconnect()
+    }
+    const page = Taro.getCurrentInstance().page
+    if (!page) return
+    const observer = Taro.createIntersectionObserver(page)
+    observer.relativeToViewport().observe('.hero', (entry) => setOnScreen((entry.intersectionRatio ?? 0) > 0))
+    return () => observer.disconnect()
+  }, [visible])
+
+  const failed = playback === 'failed'
+  useEffect(() => {
+    if (!failed) control(active && !pausedByMember.current)
+  }, [active, control, failed])
+
+  return (
+    <View className="homeFeature">
+      <View className="hero">
+        {!failed && (
+          <Video
+            id="showcase"
+            src={media(banner.video)}
+            poster={media(banner.poster)}
+            objectFit="cover"
+            autoplay={active && !pausedByMember.current}
+            muted
+            loop
+            controls={false}
+            showCenterPlayBtn={false}
+            enableProgressGesture={false}
+            onPlay={() => setPlayback('playing')}
+            onPause={() => setPlayback((state) => (state === 'playing' ? 'paused' : state))}
+            onError={() => setPlayback('failed')}
+          />
+        )}
+        {(failed || playback === 'poster') && (
+          <Image className="heroPoster" src={media(banner.poster)} mode="aspectFill" />
+        )}
+      </View>
+      <View className="featureCaption">
+        <View className="featureProduct" onClick={() => go('item', { id: banner.itemId })}>
+          <Text className="featureName">{banner.title}</Text>
+          <View className="textAction">
+            <Text>查看商品</Text>
+            <Icon name="ChevronRight" small />
+          </View>
+        </View>
+        {!failed && (
+          <Button
+            className="videoToggle"
+            onClick={() => {
+              const play = playback !== 'playing'
+              pausedByMember.current = !play
+              control(play)
+            }}
+          >
+            {playback === 'playing' ? '暂停视频' : '播放视频'}
+          </Button>
+        )}
+      </View>
+    </View>
+  )
+}
 
 export default function Home() {
   const code = Taro.useRouter().params.ref
@@ -15,71 +103,37 @@ export default function Home() {
   })
   const { data, error, refresh } = usePageData(() => request<Content>('/home'))
   const [visible, setVisible] = useState(true)
-  const [onScreen, setOnScreen] = useState(true)
-  useEffect(() => {
-    if (!data?.banner.enabled || !visible) return
-    if (process.env.TARO_ENV === 'h5') {
-      const hero = document.querySelector('.hero')
-      if (!hero || typeof IntersectionObserver === 'undefined') return
-      const observer = new IntersectionObserver(([e]) => setOnScreen(e.isIntersecting))
-      observer.observe(hero)
-      return () => observer.disconnect()
-    }
-    const page = Taro.getCurrentInstance().page
-    if (!page) return
-    const observer = Taro.createIntersectionObserver(page)
-    observer.relativeToViewport().observe('.hero', (e) => setOnScreen((e.intersectionRatio ?? 0) > 0))
-    return () => observer.disconnect()
-  }, [data?.banner.enabled, visible])
   Taro.useDidShow(() => setVisible(true))
   Taro.useDidHide(() => setVisible(false))
   if (!data || error) return <Notice error={error} retry={refresh} />
-  const b = data.banner
   return (
-    <View className="pad">
-      <View className="search homesearch" onClick={() => go('search')}>
-        搜索自营商品
-      </View>
-      {b.enabled && (
-        <>
-          <View className="hero">
-            {visible && onScreen ? (
-              <Video
-                id="showcase"
-                src={media(b.video)}
-                poster={media(b.poster)}
-                objectFit="cover"
-                autoplay
-                muted
-                loop
-                controls
-                showMuteBtn
-              />
-            ) : (
-              <Image src={media(b.poster)} mode="aspectFill" />
-            )}
-          </View>
-          <View className="between gap">
-            <Text className="itemname">{b.title}</Text>
-            <Text className="points" onClick={() => go('item', { id: b.itemId })}>
-              查看商品 ›
-            </Text>
-          </View>
-        </>
-      )}
-      <View className="links">
-        <View onClick={() => tab('redeem')}>
-          <Image className="shortcut" src="/assets/gift-on.png" />
-          积分兑换
+    <View className="pad homePage">
+      <View className="homeMast">
+        <View className="wordmark">
+          <Image src="/assets/system/mark.png" className="brandMark" />
+          <Text>奇奥商城</Text>
         </View>
-        <View onClick={() => tab('stores')}>
-          <Image className="shortcut" src="/assets/store-on.png" />
-          社区店
+        <View className="search homesearch" onClick={() => go('search')}>
+          <Icon name="Search" small />
+          <Text>搜索商品</Text>
+        </View>
+      </View>
+      {data.banner.enabled && <HomeVideo key={data.banner.video} banner={data.banner} visible={visible} />}
+      <View className="links">
+        <View className="quickLink" onClick={() => tab('redeem')}>
+          <Icon name="Gift" />
+          <Text>积分兑换</Text>
+          <Icon name="ChevronRight" small />
+        </View>
+        <View className="quickLink" onClick={() => tab('stores')}>
+          <Icon name="Store" />
+          <Text>社区店</Text>
+          <Icon name="ChevronRight" small />
         </View>
       </View>
       <View className="between section">
         <Text>精选商品</Text>
-        <Text className="muted" onClick={() => tab('shop')}>
+        <Text className="textAction" onClick={() => tab('shop')}>
           全部商品 ›
         </Text>
       </View>

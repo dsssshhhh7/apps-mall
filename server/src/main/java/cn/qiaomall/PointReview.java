@@ -61,8 +61,9 @@ class PointReview {
   @Transactional
   public void propose(HttpServletRequest req, @Valid @RequestBody Proposal f) {
     var actor = auth.finance(req);
-    if (!f.referenceId().startsWith("grant:") && !f.referenceId().equals("local-opening"))
-      throw MallException.bad("此入口用于冲正期初余额或人工补分");
+    if (!f.referenceId().startsWith("grant:")
+        && !f.referenceId().startsWith("opening:")
+        && !f.referenceId().equals("local-opening")) throw MallException.bad("此入口用于冲正期初余额或人工补分");
     var entry =
         db.sql("SELECT id FROM point_entry WHERE member_id=? AND reference_id=? FOR UPDATE")
             .params(f.memberId(), f.referenceId())

@@ -27,6 +27,46 @@ class Catalog {
         .list();
   }
 
+  List<Item> listed(String kind, String q) {
+    return db.sql(
+            """
+            SELECT r.* FROM (
+              SELECT i.*,ROW_NUMBER() OVER(PARTITION BY i.kind,i.method,COALESCE(m.merchant_id,'HQ'),
+               CASE WHEN COALESCE(v.style_code,'')='' THEN CONCAT('i:',i.id) ELSE CONCAT('g:',v.style_code) END
+               ORDER BY CASE WHEN i.stock>0 THEN 0 ELSE 1 END,i.price_fen,i.points,i.created_at DESC,i.id) display_rank
+               FROM mall_item i LEFT JOIN item_options v ON v.item_id=i.id LEFT JOIN item_merchant m ON m.item_id=i.id
+               WHERE i.kind=? AND i.listed=TRUE AND i.name LIKE ?
+             ) r WHERE r.display_rank=1 ORDER BY r.created_at DESC,r.id
+            """)
+        .params(kind, "%" + q + "%")
+        .query(Item.class)
+        .list();
+  }
+
+  Options options(String item) {
+    return db.sql(
+            "SELECT v.style_code,v.valid_days,v.certificate_no,v.certificate_image,COALESCE(k.contents,'') pack_list FROM item_options v LEFT JOIN item_kit k ON k.item_id=v.item_id WHERE v.item_id=?")
+        .param(item)
+        .query(Options.class)
+        .optional()
+        .orElse(DEFAULT_OPTIONS);
+  }
+
+  record Variant(String id, String spec) {}
+
+  List<Variant> variants(Item item, Options options) {
+    if (options.styleCode().isBlank()) return List.of(new Variant(item.id(), item.spec()));
+    return db.sql(
+            "SELECT i.id,i.spec FROM item_options v JOIN mall_item i ON i.id=v.item_id LEFT JOIN"
+                + " item_merchant m ON m.item_id=i.id WHERE v.style_code=? AND i.kind=? AND"
+                + " i.method=? AND i.listed=TRUE AND COALESCE(m.merchant_id,'HQ')=COALESCE((SELECT"
+                + " merchant_id FROM item_merchant WHERE item_id=?),'HQ') ORDER BY"
+                + " i.price_fen,i.points,i.spec,i.id")
+        .params(options.styleCode(), item.kind(), item.method(), item.id())
+        .query(Variant.class)
+        .list();
+  }
+
   Item item(String id, boolean publicOnly) {
     return db.sql("SELECT * FROM mall_item WHERE id=? AND (?=FALSE OR listed=TRUE)")
         .params(id, publicOnly)
@@ -97,6 +137,11 @@ class Catalog {
                     .single()
                 == 0)) throw MallException.bad("请选择有效的快递发货商家");
     Media.check(f.image(), false);
+    if (f.options() != null) {
+      Media.check(f.options().certificateImage(), false);
+      if (f.options().validDays() > 0 && "SHIP".equals(f.method()))
+        throw MallException.bad("到店凭证有效天数只适用于自提和体验");
+    }
   }
 
   String writeItem(String id, ItemForm f) {
@@ -149,6 +194,28 @@ class Catalog {
     db.sql("DELETE FROM item_merchant WHERE item_id=?").param(id).update();
     if (f.merchantId() != null)
       db.sql("INSERT INTO item_merchant VALUES(?,?)").params(id, f.merchantId()).update();
+    if (f.options() != null) {
+      var v = f.options();
+      db.sql(
+              "INSERT INTO item_options VALUES(?,?,?,?,?) ON DUPLICATE KEY UPDATE"
+                  + " style_code=?,valid_days=?,certificate_no=?,certificate_image=?")
+          .params(
+              id,
+              v.styleCode().strip(),
+              v.validDays(),
+              v.certificateNo().strip(),
+              v.certificateImage(),
+              v.styleCode().strip(),
+              v.validDays(),
+              v.certificateNo().strip(),
+              v.certificateImage())
+          .update();
+    }
+    if(f.options()!=null && f.options().packList()!=null){
+      String contents=f.options().packList().strip();
+      if(contents.isEmpty())db.sql("DELETE FROM item_kit WHERE item_id=?").param(id).update();
+      else db.sql("INSERT INTO item_kit VALUES(?,?) ON DUPLICATE KEY UPDATE contents=?").params(id,contents,contents).update();
+    }
     for (String storeId : new HashSet<>(f.storeIds()))
       db.sql("INSERT INTO item_store(item_id,store_id) VALUES(?,?)").params(id, storeId).update();
     return id;

@@ -25,7 +25,7 @@ export default function Cart() {
     set(next)
   }
   return (
-    <View className="pad">
+    <View className="pad cartPage">
       {list.length ? (
         list.map((r, i) => (
           <View className="block" key={r.item.id}>
@@ -38,7 +38,7 @@ export default function Cart() {
               <Text className="price">{yuan(r.item.priceFen)}</Text>
             </View>
             <View className="between gap">
-              <Text className="small" onClick={() => change(i, 0)}>
+              <Text className="textAction" onClick={() => change(i, 0)}>
                 移除
               </Text>
               <View className="qty">
@@ -66,13 +66,13 @@ export default function Cart() {
         </Empty>
       )}
       {!!list.length && (
-        <Button
+        <View className="sticky cartFoot"><View><Text className="small">合计</Text><View className="price">{yuan(list.reduce((s,r)=>s+r.quantity*r.item.priceFen,0))}</View></View><Button
           className="primary"
           disabled={list.some((r) => !r.item.listed || r.item.stock < r.quantity)}
           onClick={() => checkout(list, true)}
         >
-          去结算　{yuan(list.reduce((s, r) => s + r.quantity * r.item.priceFen, 0))}
-        </Button>
+          去结算
+        </Button></View>
       )}
     </View>
   )

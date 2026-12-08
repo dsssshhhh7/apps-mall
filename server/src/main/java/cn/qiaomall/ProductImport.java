@@ -8,10 +8,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Validator;
 import java.io.*;
 import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.charset.*;
 import java.util.*;
-import org.apache.commons.csv.*;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.core.io.ClassPathResource;
@@ -46,8 +43,6 @@ class ProductImport {
     this.db = db;
   }
 
-  record RowData(int row, List<String> cells) {}
-
   record ImportRow(
       int row,
       String name,
@@ -73,8 +68,8 @@ class ProductImport {
                 "商品图片",
                 "商品介绍",
                 "是否上架"));
-    cols.add("发货商家账号");
-    cols.addAll(kind.equals("SALE") ? List.of("套餐档位") : List.of("领取方式", "适用门店"));
+    cols.addAll(List.of("发货商家账号", "同款款号", "注册或备案信息","每套装箱清单"));
+    cols.addAll(kind.equals("SALE") ? List.of("套餐档位") : List.of("领取方式", "适用门店", "到店凭证有效天数"));
     return cols;
   }
 
@@ -128,52 +123,6 @@ class ProductImport {
     }
   }
 
-  private List<RowData> read(MultipartFile file) throws IOException {
-    var rows = new ArrayList<RowData>();
-    String filename = Objects.toString(file.getOriginalFilename(), "").toLowerCase(Locale.ROOT);
-    if (filename.endsWith(".csv")) {
-      byte[] raw = file.getBytes();
-      String text;
-      try {
-        text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString();
-      } catch (CharacterCodingException e) {
-        text = new String(raw, Charset.forName("GB18030"));
-      }
-      try (var csv = CSVFormat.DEFAULT.parse(new StringReader(text.replaceFirst("^\uFEFF", "")))) {
-        for (var row : csv)
-          rows.add(
-              new RowData(
-                  Math.toIntExact(row.getRecordNumber()),
-                  row.stream().map(String::strip).toList()));
-      } catch (UncheckedIOException e) {
-        throw MallException.bad("CSV 格式有误，请检查引号和分隔符");
-      }
-    } else if (filename.endsWith(".xlsx") || filename.endsWith(".xls")) {
-      try (var input = file.getInputStream();
-          var book = WorkbookFactory.create(input)) {
-        if (book.getNumberOfSheets() == 0) throw MallException.bad("文件没有工作表");
-        var sheet = book.getSheet("商品");
-        if (sheet == null) sheet = book.getSheetAt(0);
-        var fmt = new DataFormatter(Locale.CHINA);
-        for (var row : sheet) {
-          var vals = new ArrayList<String>();
-          for (int i = 0; i < row.getLastCellNum(); i++) {
-            var cell = row.getCell(i);
-            vals.add(cell == null ? "" : fmt.formatCellValue(cell).strip());
-          }
-          rows.add(new RowData(row.getRowNum() + 1, vals));
-        }
-      } catch (MallException e) {
-        throw e;
-      } catch (Exception e) {
-        throw MallException.bad("无法读取 Excel，请检查文件格式或重新下载模板");
-      }
-    } else throw MallException.bad("支持 .xlsx、.xls 和 .csv");
-    rows.removeIf(row -> row.cells().stream().allMatch(String::isBlank));
-    if (rows.size() < 2) throw MallException.bad("文件中没有可导入的商品，请从第 2 行开始填写");
-    return rows;
-  }
-
   private int number(String value, String field, boolean yuan) {
     try {
       var decimal = new BigDecimal(value);
@@ -198,7 +147,7 @@ class ProductImport {
       boolean skipInvalid)
       throws IOException {
     columns(kind);
-    var sheet = read(file);
+    var sheet = ImportSheet.read(file, "商品");
     List<String> header = sheet.getFirst().cells();
     String priceField = kind.equals("SALE") ? "售价（元）" : "兑换积分";
     for (String col : List.of("商品名称", priceField, "库存"))
@@ -215,7 +164,7 @@ class ProductImport {
     var shops = catalog.stores();
     var result = new ArrayList<ImportRow>();
     int ready = 0, skipped = 0, errors = 0;
-    for (RowData row : sheet.subList(1, sheet.size())) {
+    for (ImportSheet.RowData row : sheet.subList(1, sheet.size())) {
       Map<String, String> v = new HashMap<>();
       for (int c = 0; c < header.size() && c < row.cells().size(); c++)
         if (!row.cells().get(c).isBlank()) v.put(header.get(c), row.cells().get(c));
@@ -298,7 +247,12 @@ class ProductImport {
                 number(v.getOrDefault("套餐档位", "0"), "套餐档位", false),
                 List.copyOf(ids),
                 null,
-                merchantId);
+                merchantId,
+                new Options(
+                    v.getOrDefault("同款款号", ""),
+                    number(v.getOrDefault("到店凭证有效天数", "0"), "有效天数", false),
+                    v.getOrDefault("注册或备案信息", ""),
+                    "",v.getOrDefault("每套装箱清单","")));
         var issues = validator.validate(item);
         if (!issues.isEmpty())
           throw MallException.bad("内容超出字段限制：" + issues.iterator().next().getPropertyPath());

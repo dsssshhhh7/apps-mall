@@ -54,11 +54,16 @@ class Bootstrap implements ApplicationRunner {
           .update();
       db.sql("INSERT INTO mall_schema_step(name) VALUES('settlement-sources-v1')").update();
     }
-    if (env.matchesProfiles("local"))
+    if (env.matchesProfiles("local")) {
+      db.sql(
+              "INSERT INTO sales_policy(effective_at,mode,threshold_kind,actor)"
+                  + " VALUES(0,'SPLIT','OWN_TIER','本地试用') ON DUPLICATE KEY UPDATE actor=actor")
+          .update();
       db.sql(
               "INSERT INTO settlement_policy(effective_at,points_per_yuan,actor) VALUES(0,1,'本地试用')"
                   + " ON DUPLICATE KEY UPDATE actor=actor")
           .update();
+    }
     int level = 0;
     for (var tier : new TreeMap<>(Catalog.TIERS).entrySet())
       db.sql(

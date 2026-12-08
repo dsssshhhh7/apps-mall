@@ -1,4 +1,6 @@
+import { Voucher } from './Voucher'
 import { useEffect, useState } from 'react'
+import {NavigationHost} from '../../NavigationHost'
 import Taro from '@tarojs/taro'
 import { Button, Image, Text, View } from '@tarojs/components'
 import { info, mapStore, media, member, request, tip, useAction, usePageData } from '../../api'
@@ -15,25 +17,25 @@ interface Prepay {
 export default function Order() {
   const id = Taro.useRouter().params.id || '',
     path = '/me/orders/' + id
-  const { data, error, refresh } = usePageData(async () => ({
-    d: await member<OrderDetail>(path),
-    config: await info(),
-  }))
+  const {data,error,refresh}=usePageData(async()=>{
+    const d=await member<OrderDetail>(path)
+    const drift=d.serverTime?d.serverTime-Date.now():0
+    return {d,drift,config:await info()}
+  })
   const action = useAction()
   const [choosing, choose] = useState(false),
     [quantities, setQuantities] = useState<Record<string, number>>({})
   const [returnKey, setReturnKey] = useState('')
-  const [now, setNow] = useState(Date.now)
-  const deadline = data?.d.order.refundUntil
-  Taro.useDidShow(() => setNow(Date.now()))
-  useEffect(() => {
-    if (!deadline) return
-    setNow(Date.now())
-    const wait = deadline - Date.now()
-    if (wait <= 0) return
-    const timer = setTimeout(() => setNow(Date.now()), wait)
-    return () => clearTimeout(timer)
-  }, [deadline])
+  const [deviceNow,setNow]=useState(Date.now)
+  const now=deviceNow+(data?.drift||0)
+  const refundLimit=data?.d.order.refundUntil,validUntil=data?.d.voucherExpiresAt
+  Taro.useDidShow(()=>setNow(Date.now()))
+  useEffect(()=>{
+    const next=Math.min(...[refundLimit,validUntil].filter((t):t is number=>typeof t==='number'&&t>now))
+    if(!Number.isFinite(next))return
+    const timer=setTimeout(()=>setNow(Date.now()),Math.min(next-now,86400000))
+    return ()=>clearTimeout(timer)
+  },[now,refundLimit,validUntil])
   if (!data || error) return <Notice error={error} retry={refresh} />
   const { d, config } = data,
     o = d.order,
@@ -106,18 +108,14 @@ export default function Order() {
     } else await refresh()
   }
   return (
-    <View className="pad">
+    <View className="pad orderPage"><NavigationHost store={d.pickupStore}/>
       <View className="wallet">
         <Text className="heading">{labels[o.status]}</Text>
         <View className="gap">{amount(o)}</View>
       </View>
-      {o.redeemCode && (
-        <View className="block">
-          <Text className="small">请向所选门店店员出示核销码</Text>
-          <Text className="code" selectable>
-            {o.redeemCode}
-          </Text>
-        </View>
+      {o.redeemCode && (!d.voucherExpiresAt||now<d.voucherExpiresAt) && <Voucher code={o.redeemCode} expires={d.voucherExpiresAt} />}
+      {d.voucherExpiresAt!=null && now>=d.voucherExpiresAt && o.status === 'WAIT_VERIFY' && (
+        <View className="block">凭证已到期，积分退回处理中。</View>
       )}
       <View className="block">
         {o.storeId ? (
@@ -126,8 +124,8 @@ export default function Order() {
             end="导航"
             onClick={() =>
               action.run(async () => {
-                const r = await request<{ store: Store }>('/stores/' + o.storeId)
-                await mapStore(r.store)
+                const store=d.pickupStore || (await request<{store:Store}>('/stores/'+o.storeId)).store
+                await mapStore(store)
               })
             }
           />
@@ -141,9 +139,9 @@ export default function Order() {
         )}
         {d.parcels?.length > 1
           ? d.parcels.map((p) => (
-              <Row key={p.merchantId} title={p.merchantName} end={p.tracking || '待发货'} />
+              <Row key={p.merchantId} title={p.merchantName} end={p.tracking || '待发货'} onClick={p.tracking?()=>Taro.setClipboardData({data:p.tracking}):undefined} />
             ))
-          : o.tracking && <Row title="物流" end={o.tracking} />}
+          : o.tracking && <Row title="物流" end={o.tracking} onClick={()=>Taro.setClipboardData({data:o.tracking})} />}
       </View>
       <View className="block">
         {d.lines.map((l) => (
@@ -151,7 +149,7 @@ export default function Order() {
             <Image className="thumb" src={media(l.image)} />
             <View className="grow">
               {l.name}
-              <View className="small">{l.spec}</View>
+              <View className="small">{l.spec}</View>{d.kits?.some(k=>k.itemId===l.itemId)&&<View className="small">装箱清单　{d.kits.find(k=>k.itemId===l.itemId)?.contents}</View>}
             </View>
             × {l.quantity}
           </View>

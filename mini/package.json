@@ -12,7 +12,6 @@
     "@capacitor/android": "^6.2.1",
     "@capacitor/app": "^6.0.3",
     "@capacitor/core": "^6.2.1",
-    "@capacitor/geolocation": "^6.1.1",
     "@tarojs/cli": "4.3.3",
     "@tarojs/components": "4.3.3",
     "@tarojs/helper": "4.3.3",
@@ -27,6 +26,8 @@
     "@tarojs/taro-h5": "^4.3.3",
     "@tarojs/taro-loader": "4.3.3",
     "@tarojs/webpack5-runner": "4.3.3",
+    "coordtransform": "2.1.2",
+    "qrcode-generator": "1.4.4",
     "react": "18.3.1",
     "react-dom": "18.3.1"
   },

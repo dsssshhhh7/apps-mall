@@ -51,7 +51,10 @@ class Orders {
   OrderDetail detail(Identity u, String id) {
     OrderRow o = load(id, false);
     requireAccess(u, o);
-    if (!u.isMember() || !"WAIT_VERIFY".equals(o.status())) o = hideCode(o);
+    Long expiry = o.redeemCode() == null ? null : voucherExpiry(id);
+    if (!u.isMember()
+        || !"WAIT_VERIFY".equals(o.status())
+        || expiry != null && expiry <= clock.millis()) o = hideCode(o);
     return new OrderDetail(
         o,
         lines(id),
@@ -71,7 +74,8 @@ class Orders {
         db.sql("SELECT item_id,quantity FROM returned_line WHERE order_id=?")
             .param(id)
             .query(RefundLine.class)
-            .list());
+            .list(),
+        expiry,db.sql("SELECT item_id,contents FROM order_kit WHERE order_id=? ORDER BY item_id").param(id).query(Kit.class).list(),clock.millis(),o.storeId()==null?null:catalog.store(o.storeId()));
   }
 
   List<Parcel> parcels(String id) {
@@ -140,7 +144,11 @@ class Orders {
       sql.append(" AND o.store_id=?");
       args.add(u.storeId());
     }
-    if (!status.isBlank()) {
+    if ("AFTERSALE".equals(status))
+      sql.append(
+          " AND (o.status IN ('REFUND_REQUESTED','REFUNDING','REFUNDED') OR EXISTS(SELECT 1 FROM"
+              + " sale_refund f WHERE f.order_id=o.id))");
+    else if (!status.isBlank()) {
       sql.append(" AND o.status=?");
       args.add(status);
     }
@@ -217,6 +225,7 @@ class Orders {
     var tiers = catalog.tiers();
     String kind = null, method = null, last = null;
     long totalFen = 0, totalPoints = 0;
+    int validityDays = Integer.MAX_VALUE;
     Store store = null;
     for (BuyLine l : sorted) {
       if (l.itemId().equals(last)) throw MallException.bad("同一商品请合并数量");
@@ -239,6 +248,8 @@ class Orders {
         if (form.storeId() == null || !catalog.storeIds(i.id()).contains(form.storeId()))
           throw MallException.bad("请选择本商品适用的门店");
         store = catalog.store(form.storeId());
+        int days = catalog.options(i.id()).validDays();
+        if (days > 0) validityDays = Math.min(validityDays, days);
       }
       totalFen += (long) i.priceFen() * l.quantity();
       totalPoints += (long) i.points() * l.quantity();
@@ -306,6 +317,7 @@ class Orders {
           .params(l.quantity(), l.itemId())
           .update();
     }
+    db.sql("INSERT INTO order_kit SELECT l.order_id,l.item_id,k.contents FROM order_line l JOIN item_kit k ON k.item_id=l.item_id WHERE l.order_id=?").param(id).update();
     if (ship) {
       db.sql(
               "INSERT INTO order_parcel(order_id,merchant_id) SELECT DISTINCT l.order_id,"
@@ -325,6 +337,10 @@ class Orders {
               "INSERT INTO referred_order(order_id,referrer_id) SELECT ?,referrer_id FROM"
                   + " member_referral WHERE member_id=?")
           .params(id, u.id())
+          .update();
+    if (validityDays < Integer.MAX_VALUE)
+      db.sql("INSERT INTO voucher_term VALUES(?,?)")
+          .params(id, now + Duration.ofDays(validityDays).toMillis())
           .update();
     if (gift) points(u.id(), -totalPoints, "积分兑换", "use:" + id);
     event(id, status, u.name());
@@ -363,6 +379,11 @@ class Orders {
   }
 
   Wallet wallet(String member) {
+    return wallet(member, 0);
+  }
+
+  Wallet wallet(String member, int page) {
+    long offset = Math.clamp((long) page, 0, 100000) * 100;
     long balance =
         db.sql("SELECT points FROM mall_member WHERE id=?")
             .param(member)
@@ -381,17 +402,17 @@ class Orders {
     var entries =
         db.sql(
                 "SELECT change_points,balance,reason,reference_id,created_at FROM point_entry WHERE"
-                    + " member_id=? ORDER BY created_at DESC,id DESC LIMIT 100")
-            .param(member)
+                    + " member_id=? ORDER BY created_at DESC,id DESC LIMIT 100 OFFSET ?")
+            .params(member, offset)
             .query(Entry.class)
             .list();
     var income =
         db.sql(
                 "SELECT"
-                    + " kind,gross,redeemable,channel_tenths,reserved_tenths,due_at,posted_at,reason"
+                    + " kind,gross,redeemable,channel_tenths,reserved_tenths,due_at,posted_at,reason,reference_id"
                     + " FROM income_entry WHERE member_id=? ORDER BY due_at DESC,posted_at DESC,id"
-                    + " LIMIT 100")
-            .param(member)
+                    + " LIMIT 100 OFFSET ?")
+            .params(member, offset)
             .query(Income.class)
             .list();
     var totals =
@@ -420,9 +441,6 @@ class Orders {
       throw MallException.bad("支付订单信息不匹配");
     if (o.paidAt() != null) return;
     if (!"WAIT_PAY".equals(o.status())) throw MallException.bad("订单已关闭");
-    db.sql("UPDATE mall_order SET status='PAID',paid_at=?,eligible_at=?,payment_ref=? WHERE id=?")
-        .params(paidAt, BusinessDay.settlementAt(paidAt), ref, id)
-        .update();
     long due = BusinessDay.settlementAt(paidAt);
     if (clock.millis() >= due)
       due =
@@ -433,6 +451,9 @@ class Orders {
               .atStartOfDay(BusinessDay.ZONE)
               .toInstant()
               .toEpochMilli();
+    db.sql("UPDATE mall_order SET status='PAID',paid_at=?,eligible_at=?,payment_ref=? WHERE id=?")
+        .params(paidAt, due, ref, id)
+        .update();
     db.sql("INSERT INTO settlement_source(order_id,due_at) VALUES(?,?)").params(id, due).update();
     event(id, "PAID", "支付确认");
   }
@@ -594,6 +615,12 @@ class Orders {
         db.sql("UPDATE mall_item SET stock=stock+? WHERE id=?")
             .params(l.quantity(), l.itemId())
             .update();
+      else
+        db.sql(
+                "INSERT INTO stock_to_receive(order_id,item_id,units) VALUES(?,?,?) ON DUPLICATE"
+                    + " KEY UPDATE units=units+?")
+            .params(id, l.itemId(), l.quantity(), l.quantity())
+            .update();
       db.sql(
               "INSERT INTO returned_line(order_id,item_id,quantity) VALUES(?,?,?) ON DUPLICATE KEY"
                   + " UPDATE quantity=quantity+?")
@@ -694,11 +721,43 @@ class Orders {
     change(id, "DONE", u.name());
   }
 
+  private Long voucherExpiry(String id) {
+    return db.sql("SELECT expires_at FROM voucher_term WHERE order_id=?")
+        .param(id)
+        .query(Long.class)
+        .optional()
+        .orElse(null);
+  }
+
+  String findVoucher(Identity u, String code) {
+    if (!"CLERK".equals(u.role())) throw MallException.denied();
+    return db.sql(
+            "SELECT o.id FROM mall_order o LEFT JOIN voucher_term t ON t.order_id=o.id WHERE"
+                + " o.redeem_code=? AND o.store_id=? AND o.status='WAIT_VERIFY' AND (t.expires_at"
+                + " IS NULL OR t.expires_at>?)")
+        .params(code.strip().toUpperCase(Locale.ROOT), u.storeId(), clock.millis())
+        .query(String.class)
+        .optional()
+        .orElseThrow(() -> MallException.bad("凭证无效、已到期或不属于本店"));
+  }
+
+  @Transactional
+  public void expireVoucher(String id) {
+    var o = load(id, true);
+    Long expiry = voucherExpiry(id);
+    if (!"WAIT_VERIFY".equals(o.status()) || expiry == null || expiry > clock.millis()) return;
+    restock(id);
+    points(o.memberId(), o.points(), "到店凭证到期退分", "return:" + id);
+    change(id, "CANCELED", "凭证到期");
+  }
+
   @Transactional
   public void verify(Identity u, String id, String code) {
     OrderRow o = load(id, true);
     requireAccess(u, o);
-    if (u.isAdmin() || u.isMember()) throw MallException.denied();
+    if (!"CLERK".equals(u.role())) throw MallException.denied();
+    Long until = voucherExpiry(id);
+    if (until != null && clock.millis() >= until) throw MallException.bad("核销凭证已到期");
     if (!"WAIT_VERIFY".equals(o.status())
         || code == null
         || !code.trim().equalsIgnoreCase(o.redeemCode())) throw MallException.bad("凭证有误、已使用或已作废");

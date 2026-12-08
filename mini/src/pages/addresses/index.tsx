@@ -30,7 +30,7 @@ export default function Addresses() {
   }
   if (edit)
     return (
-      <View className="pad">
+      <View className="pad addressPage">
         <View className="block">
           {(
             [
@@ -68,7 +68,7 @@ export default function Addresses() {
       </View>
     )
   return (
-    <View className="pad">
+    <View className="pad addressPage">
       {!data.length && <Empty>暂无收货地址</Empty>}
       {data.map((a) => (
         <View className="block" key={a.id}>
@@ -82,7 +82,7 @@ export default function Addresses() {
           >
             <View className="between">
               <Text className="itemname">
-                {a.receiver}　{a.phone}
+                {a.receiver}　{a.phone.replace(/^(\d{3})\d{4}(\d{4})$/, '$1****$2')}
               </Text>
               {a.isDefault && <Text className="badge">默认</Text>}
             </View>

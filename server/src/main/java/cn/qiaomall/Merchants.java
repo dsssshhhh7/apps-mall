@@ -35,7 +35,7 @@ class Merchants {
 
   record Row(String id, String status, long createdAt, String receiver, String tracking) {}
 
-  record Delivery(Row order, String phone, String address, List<OrderLine> lines) {}
+  record Delivery(Row order, String phone, String address, List<OrderLine> lines,List<Kit> kits) {}
 
   @GetMapping("/admin/merchants")
   List<Merchant> merchants(HttpServletRequest req) {
@@ -121,7 +121,7 @@ class Merchants {
             .params(id, m.id())
             .query(OrderLine.class)
             .list();
-    return new Delivery(row, recipient[0], recipient[1], lines);
+    return new Delivery(row, recipient[0], recipient[1], lines,db.sql("SELECT k.item_id,k.contents FROM order_kit k JOIN parcel_line l ON l.order_id=k.order_id AND l.item_id=k.item_id WHERE k.order_id=? AND l.merchant_id=?").params(id,m.id()).query(Kit.class).list());
   }
 
   @PostMapping("/merchant/orders/{id}/ship")

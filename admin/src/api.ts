@@ -63,6 +63,7 @@ export function useData<T>(path: string, revision = 0) {
 export type Editor = {
   page: 'product' | 'store' | 'order' | 'wallet' | 'clerk'
   id?: string
+  code?: string
   kind?: 'SALE' | 'GIFT'
 }
 export const statusKeys = [

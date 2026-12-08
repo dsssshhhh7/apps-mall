@@ -23,6 +23,15 @@ final class BusinessDay {
         .toEpochMilli();
   }
 
+  static long releaseFor(LocalDate businessDate, Clock clock) {
+    var today = clock.instant().atZone(ZONE).toLocalDate();
+    var release = businessDate.plusDays(2);
+    return (release.isAfter(today) ? release : today.plusDays(1))
+        .atStartOfDay(ZONE)
+        .toInstant()
+        .toEpochMilli();
+  }
+
   static long midnight(long time) {
     return Instant.ofEpochMilli(time)
         .atZone(ZONE)

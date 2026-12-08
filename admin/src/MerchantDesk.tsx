@@ -4,7 +4,7 @@ import { api, dateTime, labels, useData, type Line } from './api'
 import { Cell, Field, Message, Table, useSave } from './ui'
 
 type Row = { id: string; status: string; createdAt: number; receiver: string; tracking: string }
-type Delivery = { order: Row; phone: string; address: string; lines: Line[] }
+type Delivery = { order: Row; phone: string; address: string; lines: Line[];kits:{itemId:string;contents:string}[] }
 function PackageEditor({ id, close, done }: { id: string; close: () => void; done: () => void }) {
   const r = useData<Delivery>('/merchant/orders/' + id),
     save = useSave(done)
@@ -24,11 +24,11 @@ function PackageEditor({ id, close, done }: { id: string; close: () => void; don
             <>
               <div className="split">
                 <small>{id}</small>
-                <b className="pill">{labels[r.data.order.status]}</b>
+                <b className={'pill state'+r.data.order.status}>{labels[r.data.order.status]}</b>
               </div>
               <div className="section">
                 {r.data.lines.map((l) => (
-                  <Cell key={l.itemId} image={l.image} title={l.name} sub={l.spec + '　× ' + l.quantity} />
+                  <Cell key={l.itemId} image={l.image} title={l.name} sub={l.spec + '　× ' + l.quantity+'　'+(r.data?.kits?.find(k=>k.itemId===l.itemId)?.contents||'')} />
                 ))}
               </div>
               <dl>

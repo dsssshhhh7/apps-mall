@@ -15,6 +15,14 @@ CREATE TABLE IF NOT EXISTS item_store (
   item_id VARCHAR(40) NOT NULL, store_id VARCHAR(40) NOT NULL, PRIMARY KEY(item_id,store_id),
   FOREIGN KEY(item_id) REFERENCES mall_item(id), FOREIGN KEY(store_id) REFERENCES mall_store(id)
 );
+CREATE TABLE IF NOT EXISTS item_kit (
+ item_id VARCHAR(40) PRIMARY KEY,contents VARCHAR(1200) NOT NULL,FOREIGN KEY(item_id) REFERENCES mall_item(id)
+);
+CREATE TABLE IF NOT EXISTS item_options (
+  item_id VARCHAR(40) PRIMARY KEY,style_code VARCHAR(64) NOT NULL,valid_days INT NOT NULL,
+  certificate_no VARCHAR(120) NOT NULL,certificate_image VARCHAR(512) NOT NULL,
+  INDEX idx_item_style(style_code,item_id),FOREIGN KEY(item_id) REFERENCES mall_item(id)
+);
 CREATE TABLE IF NOT EXISTS import_guard (kind VARCHAR(12) PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS item_import_code (
   kind VARCHAR(12) NOT NULL, sku VARCHAR(100) NOT NULL, item_id VARCHAR(40) NOT NULL UNIQUE,
@@ -50,6 +58,11 @@ CREATE TABLE IF NOT EXISTS member_account (
   member_id VARCHAR(40) PRIMARY KEY, login VARCHAR(48) NOT NULL UNIQUE, password_hash VARCHAR(100) NOT NULL,
   FOREIGN KEY(member_id) REFERENCES mall_member(id)
 );
+CREATE TABLE IF NOT EXISTS legacy_member (
+  legacy_no VARCHAR(60) PRIMARY KEY,name VARCHAR(80) NOT NULL,phone_tail VARCHAR(4) NOT NULL,opening_points BIGINT NOT NULL,
+  member_id VARCHAR(40) UNIQUE,activation_hash CHAR(64) UNIQUE,imported_at BIGINT NOT NULL,claimed_at BIGINT,actor VARCHAR(80) NOT NULL,
+  INDEX idx_legacy_tail(phone_tail,legacy_no),FOREIGN KEY(member_id) REFERENCES mall_member(id)
+);
 CREATE TABLE IF NOT EXISTS member_address (
   id VARCHAR(40) PRIMARY KEY, member_id VARCHAR(40) NOT NULL, receiver VARCHAR(50) NOT NULL,
   phone VARCHAR(11) NOT NULL, address VARCHAR(240) NOT NULL, is_default BOOLEAN NOT NULL, edited_at BIGINT NOT NULL,
@@ -71,6 +84,9 @@ CREATE TABLE IF NOT EXISTS mall_order (
   INDEX idx_order_time(created_at,id), INDEX idx_orders_status(status,created_at), INDEX idx_store_orders(store_id,status,created_at),
   FOREIGN KEY(member_id) REFERENCES mall_member(id), FOREIGN KEY(store_id) REFERENCES mall_store(id)
 );
+CREATE TABLE IF NOT EXISTS voucher_term (
+ order_id VARCHAR(36) PRIMARY KEY,expires_at BIGINT NOT NULL,INDEX idx_voucher_expiry(expires_at,order_id),FOREIGN KEY(order_id) REFERENCES mall_order(id)
+);
 CREATE TABLE IF NOT EXISTS order_line (
   order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL, name VARCHAR(80) NOT NULL,
   spec VARCHAR(80) NOT NULL,image VARCHAR(512) NOT NULL, price_fen INT NOT NULL,points INT NOT NULL,
@@ -86,6 +102,10 @@ CREATE TABLE IF NOT EXISTS parcel_line (
   order_id VARCHAR(36) NOT NULL, item_id VARCHAR(40) NOT NULL, merchant_id VARCHAR(40) NOT NULL,
   PRIMARY KEY(order_id,item_id), FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id),
   FOREIGN KEY(order_id,merchant_id) REFERENCES order_parcel(order_id,merchant_id)
+);
+CREATE TABLE IF NOT EXISTS order_kit (
+ order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL,contents VARCHAR(1200) NOT NULL,PRIMARY KEY(order_id,item_id),
+ FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id)
 );
 CREATE TABLE IF NOT EXISTS point_entry (
   id VARCHAR(40) PRIMARY KEY, member_id VARCHAR(40) NOT NULL, change_points BIGINT NOT NULL,
@@ -105,6 +125,14 @@ CREATE TABLE IF NOT EXISTS sale_refund_line (
 CREATE TABLE IF NOT EXISTS returned_line (
   order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL,quantity INT NOT NULL,
   PRIMARY KEY(order_id,item_id),FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id)
+);
+CREATE TABLE IF NOT EXISTS stock_to_receive (
+ order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL,units INT NOT NULL,received INT NOT NULL DEFAULT 0,
+ PRIMARY KEY(order_id,item_id),FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id)
+);
+CREATE TABLE IF NOT EXISTS stock_receipt (
+ order_id VARCHAR(36) NOT NULL,request_key VARCHAR(64) NOT NULL,item_id VARCHAR(40) NOT NULL,units INT NOT NULL,actor VARCHAR(80) NOT NULL,received_at BIGINT NOT NULL,
+ PRIMARY KEY(order_id,request_key),FOREIGN KEY(order_id,item_id) REFERENCES stock_to_receive(order_id,item_id)
 );
 CREATE TABLE IF NOT EXISTS tier_version (
   tier_yuan INT NOT NULL,effective_at BIGINT NOT NULL,multiple INT NOT NULL,pool_level INT NOT NULL,actor VARCHAR(80) NOT NULL,
@@ -134,6 +162,10 @@ CREATE TABLE IF NOT EXISTS settlement_day (
   due_at BIGINT PRIMARY KEY, turnover_fen BIGINT NOT NULL, budget BIGINT NOT NULL,
   awarded BIGINT NOT NULL, posted_at BIGINT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settlement_order (
+ due_at BIGINT NOT NULL,order_id VARCHAR(36) NOT NULL,amount_fen INT NOT NULL,refund_fen INT NOT NULL,net_fen INT NOT NULL,status VARCHAR(24) NOT NULL,
+ PRIMARY KEY(due_at,order_id),FOREIGN KEY(due_at) REFERENCES settlement_day(due_at),FOREIGN KEY(order_id) REFERENCES mall_order(id)
+);
 CREATE TABLE IF NOT EXISTS lot_award (
   order_id VARCHAR(36) NOT NULL, item_id VARCHAR(40) NOT NULL, awarded BIGINT NOT NULL,
   PRIMARY KEY(order_id,item_id), FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id)
@@ -143,6 +175,22 @@ CREATE TABLE IF NOT EXISTS income_entry (
   gross BIGINT NOT NULL, redeemable BIGINT NOT NULL, channel_tenths BIGINT NOT NULL, reserved_tenths BIGINT NOT NULL,
   due_at BIGINT NOT NULL, posted_at BIGINT NOT NULL, reason VARCHAR(120) NOT NULL, reference_id VARCHAR(75) NOT NULL UNIQUE,
   INDEX idx_income_member(member_id,due_at), FOREIGN KEY(member_id) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS sales_policy (
+  effective_at BIGINT PRIMARY KEY, mode VARCHAR(12) NOT NULL, threshold_kind VARCHAR(20) NOT NULL,actor VARCHAR(80) NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sales_result (
+  due_at BIGINT NOT NULL,member_id VARCHAR(40) NOT NULL,units BIGINT NOT NULL,up_depth INT NOT NULL,down_depth INT NOT NULL,
+  base_points BIGINT NOT NULL,carry_in INT NOT NULL,carry_out INT NOT NULL,awarded BIGINT NOT NULL,mode VARCHAR(12) NOT NULL,
+  PRIMARY KEY(due_at,member_id),INDEX idx_sales_member(member_id,due_at),FOREIGN KEY(member_id) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS sales_basis (
+  due_at BIGINT NOT NULL,member_id VARCHAR(40) NOT NULL,source_id VARCHAR(40) NOT NULL,direction VARCHAR(8) NOT NULL,depth INT NOT NULL,base_points BIGINT NOT NULL,
+  PRIMARY KEY(due_at,member_id,source_id),FOREIGN KEY(due_at,member_id) REFERENCES sales_result(due_at,member_id)
+);
+CREATE TABLE IF NOT EXISTS pool_allocation (
+  due_at BIGINT NOT NULL,order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL,gross BIGINT NOT NULL,
+  PRIMARY KEY(due_at,order_id,item_id),FOREIGN KEY(order_id,item_id) REFERENCES order_line(order_id,item_id)
 );
 CREATE TABLE IF NOT EXISTS income_approval (
   id VARCHAR(60) PRIMARY KEY, member_id VARCHAR(40) NOT NULL, kind VARCHAR(20) NOT NULL,
@@ -154,8 +202,32 @@ CREATE TABLE IF NOT EXISTS income_basis (
   approval_id VARCHAR(60) NOT NULL,order_id VARCHAR(36) NOT NULL,net_fen INT NOT NULL,
   PRIMARY KEY(approval_id,order_id),FOREIGN KEY(approval_id) REFERENCES income_approval(id),FOREIGN KEY(order_id) REFERENCES mall_order(id)
 );
+CREATE TABLE IF NOT EXISTS income_resolution (
+ approval_id VARCHAR(60) NOT NULL,request_key VARCHAR(60) NOT NULL,state VARCHAR(12) NOT NULL,old_points BIGINT NOT NULL,new_points BIGINT NOT NULL,
+ previous_due BIGINT NOT NULL,new_due BIGINT,old_basis TEXT NOT NULL,reason VARCHAR(80) NOT NULL,actor VARCHAR(80) NOT NULL,at_time BIGINT NOT NULL,
+ PRIMARY KEY(approval_id,request_key),FOREIGN KEY(approval_id) REFERENCES income_approval(id)
+);
 CREATE TABLE IF NOT EXISTS income_hold (
   approval_id VARCHAR(60) PRIMARY KEY,reason VARCHAR(100) NOT NULL,FOREIGN KEY(approval_id) REFERENCES income_approval(id)
+);
+CREATE TABLE IF NOT EXISTS management_statement (
+ id VARCHAR(60) PRIMARY KEY,member_id VARCHAR(40) NOT NULL,start_day DATE NOT NULL,end_day DATE NOT NULL,
+ net_fen BIGINT NOT NULL,assessed_fen BIGINT NOT NULL,basis_fen BIGINT NOT NULL,rank_name VARCHAR(12) NOT NULL,
+ rate INT NOT NULL,amount_fen BIGINT NOT NULL,points BIGINT NOT NULL,reason VARCHAR(80) NOT NULL,actor VARCHAR(80) NOT NULL,
+ UNIQUE(member_id,start_day,end_day),FOREIGN KEY(member_id) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS store_statement (
+ id VARCHAR(60) PRIMARY KEY,store_id VARCHAR(40) NOT NULL,partner_id VARCHAR(40) NOT NULL,allowance_member VARCHAR(40),
+ start_day DATE NOT NULL,end_day DATE NOT NULL,capital_fen BIGINT NOT NULL,revenue_fen BIGINT NOT NULL,cost_fen BIGINT NOT NULL,
+ basis_fen BIGINT NOT NULL,company_fen BIGINT NOT NULL,partner_fen BIGINT NOT NULL,allowance_fen BIGINT NOT NULL,
+ partner_points BIGINT NOT NULL,allowance_points BIGINT NOT NULL,due_at BIGINT NOT NULL,reason VARCHAR(80) NOT NULL,actor VARCHAR(80) NOT NULL,
+ UNIQUE(store_id,start_day,end_day),INDEX idx_statement_partner(partner_id,due_at),INDEX idx_statement_allowance(allowance_member,due_at),
+ FOREIGN KEY(store_id) REFERENCES mall_store(id),FOREIGN KEY(partner_id) REFERENCES mall_member(id),FOREIGN KEY(allowance_member) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS vehicle_benefit (
+ id VARCHAR(60) PRIMARY KEY,member_id VARCHAR(40) NOT NULL,business_date DATE NOT NULL,model_name VARCHAR(80) NOT NULL,
+ reason VARCHAR(80) NOT NULL,due_at BIGINT NOT NULL,delivered_at BIGINT,actor VARCHAR(80) NOT NULL,delivered_by VARCHAR(80),
+ INDEX idx_vehicle_member(member_id,due_at),FOREIGN KEY(member_id) REFERENCES mall_member(id)
 );
 CREATE TABLE IF NOT EXISTS point_correction (
   id VARCHAR(40) PRIMARY KEY,member_id VARCHAR(40) NOT NULL,reference_id VARCHAR(72) NOT NULL,

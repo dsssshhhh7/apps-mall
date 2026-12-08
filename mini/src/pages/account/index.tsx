@@ -54,7 +54,7 @@ export default function Account() {
     finishLogin()
   }
   return (
-    <View className="pad">
+    <View className="pad accountPage">
       <View className="block">
         <View className="heading">
           {session ? session.user.name : mode === 'register' ? '注册会员' : '会员登录'}
@@ -68,14 +68,14 @@ export default function Account() {
         </Text>
         {(!session || !data?.bound) && (
           <View className="gap">
-            <Input
+            <Text className="fieldCaption">会员账号</Text><Input
               className="field"
-              placeholder="会员账号"
+              placeholder="输入会员账号"
               maxlength={48}
               value={login}
               onInput={(e) => setLogin(e.detail.value)}
             />
-            <Input
+            <Text className="fieldCaption">密码</Text><Input
               className="field"
               placeholder="密码（至少 8 位）"
               password

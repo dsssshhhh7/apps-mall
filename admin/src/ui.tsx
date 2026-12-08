@@ -18,7 +18,13 @@ export function Message({ error, loaded = true }: { error?: string; loaded?: boo
     <p className="hint">正在读取…</p>
   ) : null
 }
-export function Table({ heads, rows }: { heads: string[]; rows: { key: string; cells: ReactNode[] }[] }) {
+export function Table({
+  heads,
+  rows,
+}: {
+  heads: string[]
+  rows: { key: string; cells: ReactNode[]; onOpen?: () => void }[]
+}) {
   return (
     <div className="scroll">
       <table>
@@ -31,7 +37,28 @@ export function Table({ heads, rows }: { heads: string[]; rows: { key: string; c
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={row.key}>
+            <tr
+              key={row.key}
+              className={row.onOpen ? 'openRow' : undefined}
+              tabIndex={row.onOpen ? 0 : undefined}
+              onClick={
+                row.onOpen
+                  ? (e) => {
+                      if (!(e.target as Element).closest('button,a,input,select')) row.onOpen?.()
+                    }
+                  : undefined
+              }
+              onKeyDown={
+                row.onOpen
+                  ? (e) => {
+                      if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                        e.preventDefault()
+                        row.onOpen?.()
+                      }
+                    }
+                  : undefined
+              }
+            >
               {row.cells.map((v, i) => (
                 <td key={i} data-label={heads[i]}>
                   {v}

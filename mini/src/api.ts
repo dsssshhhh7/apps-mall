@@ -1,6 +1,6 @@
 import Taro from '@tarojs/taro'
 import { useCallback, useRef, useState } from 'react'
-import type { BuyLine } from './types'
+import type { BuyLine, Store } from './types'
 declare const API_BASE: string
 export const base = (
   (process.env.TARO_ENV === 'h5' && Taro.getStorageSync<string>('qiao.service')) ||
@@ -152,24 +152,43 @@ export function checkout(lines: BuyLine[], fromCart = false, storeId = '') {
   })
   return go('checkout')
 }
-export async function mapStore(s: { name: string; address: string; latitude: number; longitude: number }) {
-  if (process.env.TARO_ENV === 'h5' && (await import('./native.h5')).isAndroidApp()) {
-    const opened = await (await import('./native.h5')).openMap(s)
-    if (
-      !opened &&
-      (await Taro.showModal({ title: '未找到地图应用', content: s.address, confirmText: '复制地址' })).confirm
-    )
-      await Taro.setClipboardData({ data: s.address })
-    return
+export async function mapStore(store: Pick<Store, 'name' | 'address' | 'latitude' | 'longitude'>) {
+  let title = '未找到可用的导航软件'
+  try {
+    if (process.env.TARO_ENV === 'weapp') {
+      const context = Taro.createMapContext('qiaoExternalNavigation')
+      if (typeof context?.openMapApp === 'function') {
+        await new Promise<void>((resolve, reject) => {
+          const result = context.openMapApp({
+            longitude: store.longitude,
+            latitude: store.latitude,
+            destination: store.name,
+            success: () => resolve(),
+            fail: reject,
+          })
+          result?.catch?.(reject)
+        })
+        return
+      }
+      title = '此微信版本暂不能唤起导航'
+    } else if (process.env.TARO_ENV === 'h5') {
+      const native = await import('./native.h5')
+      if (native.isAndroidApp()) {
+        const status = await native.openMap(store)
+        if (status === 'opened' || status === 'cancelled') return
+        if (status === 'unavailable') title = '暂时无法打开导航软件'
+      }
+    }
+  } catch (error) {
+    const failure = error as { errMsg?: string; message?: string } | null
+    if (/cancel|取消/i.test(failure?.errMsg || failure?.message || '')) return
+    title = '暂时无法打开导航软件'
   }
-  await Taro.openLocation({
-    name: s.name,
-    address: s.address,
-    latitude: s.latitude,
-    longitude: s.longitude,
-    scale: 16,
-  }).catch(async () => {
-    const r = await Taro.showModal({ title: '暂时无法打开地图', content: s.address, confirmText: '复制地址' })
-    if (r.confirm) await Taro.setClipboardData({ data: s.address })
+  const answer = await Taro.showModal({
+    title,
+    content: store.name + '\n' + store.address,
+    confirmText: '复制地址',
+    cancelText: '取消',
   })
+  if (answer.confirm) await Taro.setClipboardData({ data: store.address })
 }

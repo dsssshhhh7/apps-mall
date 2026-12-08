@@ -84,13 +84,27 @@ class IncomeDesk {
   }
 
   @PostMapping("/approve")
-  @Transactional
+  @Transactional(isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
   public void approve(HttpServletRequest r, @Valid @RequestBody Approval f) {
     var actor = auth.finance(r);
     if (!DailySettlement.BENEFITS.containsKey(f.kind())) throw MallException.bad("收益类型无效");
     LocalDate today = clock.instant().atZone(BusinessDay.ZONE).toLocalDate();
     if (f.businessDate().isAfter(today)) throw MallException.bad("营业日尚未发生");
-    db.sql("SELECT id FROM mall_member WHERE id=?")
+    if ("SALES".equals(f.kind())
+        && !db.sql(
+                "SELECT mode FROM sales_policy WHERE effective_at<=? ORDER BY effective_at DESC"
+                    + " LIMIT 1")
+            .param(
+                f.businessDate()
+                    .plusDays(2)
+                    .atStartOfDay(BusinessDay.ZONE)
+                    .toInstant()
+                    .toEpochMilli())
+            .query(String.class)
+            .optional()
+            .orElse("CHECKED")
+            .equals("CHECKED")) throw MallException.bad("该营业日的销售提成由系统计算，可在销售提成明细核对");
+    db.sql("SELECT id FROM mall_member WHERE id=? FOR UPDATE")
         .param(f.memberId())
         .query(String.class)
         .optional()
@@ -125,26 +139,23 @@ class IncomeDesk {
       sources.put(id, basis.net());
       lastDue = Math.max(lastDue, basis.eligibleAt());
     }
-    LocalDate target = f.businessDate().plusDays(2);
-    if (!target.isAfter(today)) target = today.plusDays(1);
-    long due = Math.max(lastDue, target.atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli());
-    db.sql(
-            "INSERT INTO income_approval(id,member_id,kind,points,due_at,reason,actor)"
-                + " VALUES(?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE id=id")
-        .params(
-            f.requestKey(),
-            f.memberId(),
-            f.kind(),
-            f.points(),
-            due,
-            f.reason().strip(),
-            actor.name())
-        .update();
+    long due = Math.max(lastDue, BusinessDay.releaseFor(f.businessDate(), clock));
+    queue(
+        f.requestKey(), f.memberId(), f.kind(), f.points(), due, f.reason().strip(), actor.name());
     sources.forEach(
         (id, net) ->
             db.sql("INSERT INTO income_basis VALUES(?,?,?)")
                 .params(f.requestKey(), id, net)
                 .update());
+  }
+
+  void queue(
+      String id, String member, String kind, long points, long due, String reason, String who) {
+    db.sql(
+            "INSERT INTO income_approval(id,member_id,kind,points,due_at,reason,actor)"
+                + " VALUES(?,?,?,?,?,?,?)")
+        .params(id, member, kind, points, due, reason, who)
+        .update();
   }
 
   record Basis(String memberId, String status, long eligibleAt, String referrerId, int net) {}

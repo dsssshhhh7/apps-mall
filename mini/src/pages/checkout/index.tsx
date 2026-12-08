@@ -1,10 +1,11 @@
 import { useState } from 'react'
 import Taro from '@tarojs/taro'
 import { Button, Image, Input, Picker, Text, View } from '@tarojs/components'
-import { go, info, member, media, request, saveCart, tip, useAction, usePageData } from '../../api'
+import { cart, go, info, member, media, request, saveCart, tip, useAction, usePageData } from '../../api'
 import {
   type Address as SavedAddress,
   type BuyLine,
+  type Item,
   type Store,
   type Wallet,
   yuan,
@@ -24,15 +25,18 @@ interface Address {
   address: string
 }
 export default function Checkout() {
-  const [draft] = useState(() => Taro.getStorageSync<Draft>('qiao.checkout'))
+  const [draft, setDraft] = useState(() => Taro.getStorageSync<Draft>('qiao.checkout'))
   const [place, setPlace] = useState<Address>(
     () => Taro.getStorageSync<Address>('qiao.address') || { receiver: '', phone: '', address: '' },
   )
   const [sid, setSid] = useState(draft?.storeId || '')
   const { data, error, refresh } = usePageData(async () => {
     const config = await info()
-    if (!draft?.lines?.length) return { stores: [], wallet: undefined, config }
-    const i = draft.lines[0].item
+    if (!draft?.lines?.length) return { stores: [], wallet: undefined, config, items: [] as Item[] }
+    const quote = await request<{ items: Item[]; allowedStores: string[] }>('/checkout/quote', 'POST', {
+      ids: draft.lines.map((l) => l.item.id),
+    })
+    const i = quote.items.find((v) => v.id === draft.lines[0].item.id) || draft.lines[0].item
     if (i.method === 'SHIP') {
       const selected = Taro.getStorageSync<SavedAddress>('qiao.selected-address')
       if (selected) {
@@ -45,23 +49,45 @@ export default function Checkout() {
     }
     let stores: Store[] = []
     if (i.method !== 'SHIP') {
-      const [all, detail] = await Promise.all([
-        request<Store[]>('/stores'),
-        request<{ storeIds: string[] }>('/items/' + i.id),
-      ])
-      stores = all.filter((s) => detail.storeIds.includes(s.id))
+      const all = await request<Store[]>('/stores')
+      stores = all.filter((s) => quote.allowedStores.includes(s.id))
     }
-    return { stores, wallet: i.kind === 'GIFT' ? await member<Wallet>('/me/wallet') : undefined, config }
+    return {
+      stores,
+      wallet: i.kind === 'GIFT' ? await member<Wallet>('/me/wallet') : undefined,
+      config,
+      items: quote.items,
+    }
   })
   const action = useAction()
   if (!draft?.lines?.length) return <Empty>请先选择商品</Empty>
   if (!data || error) return <Notice error={error} retry={refresh} />
-  const first = draft.lines[0].item,
+  const live = draft.lines.map((l) => ({
+    quantity: l.quantity,
+    item: data.items.find((i) => i.id === l.item.id) || { ...l.item, listed: false },
+  }))
+  const changed = live.some(
+    (l, i) =>
+      l.item.priceFen !== draft.lines[i].item.priceFen ||
+      l.item.points !== draft.lines[i].item.points ||
+      l.item.method !== draft.lines[i].item.method,
+  )
+  const unavailable = live.some(
+    (l) => !l.item.listed || l.quantity > l.item.stock || l.item.method !== live[0].item.method,
+  )
+  const first = live[0].item,
     gift = first.kind === 'GIFT',
     ship = first.method === 'SHIP'
-  const store = data.stores.find((x) => x.id === sid) || data.stores[0]
-  const total = draft.lines.reduce((sum, l) => sum + (gift ? l.item.points : l.item.priceFen) * l.quantity, 0)
+  const store = sid ? data.stores.find((entry) => entry.id === sid) : data.stores[0]
+  const total = live.reduce((sum, l) => sum + (gift ? l.item.points : l.item.priceFen) * l.quantity, 0)
   async function submit() {
+    if (changed) {
+      const next = { ...draft, lines: live }
+      setDraft(next)
+      Taro.setStorageSync('qiao.checkout', next)
+      tip('已更新结算信息')
+      return
+    }
     if (ship && (!place.receiver.trim() || !/^1\d{10}$/.test(place.phone) || !place.address.trim())) {
       tip('请填写收件人、11 位手机号和详细地址')
       return
@@ -72,7 +98,7 @@ export default function Checkout() {
     }
     const { id } = await member<{ id: string }>('/me/orders', 'POST', {
       requestKey: draft.requestKey,
-      storeId: ship ? null : store.id,
+      storeId: ship ? null : store?.id,
       ...place,
       lines: draft.lines.map(({ item, quantity }) => ({
         itemId: item.id,
@@ -80,14 +106,25 @@ export default function Checkout() {
         expectedPriceFen: item.priceFen,
         expectedPoints: item.points,
       })),
+    }).catch(async (e) => {
+      await refresh()
+      throw e
     })
     if (ship) Taro.setStorageSync('qiao.address', place)
-    if (draft.fromCart) saveCart([])
+    if (draft.fromCart)
+      saveCart(
+        cart()
+          .map((r) => ({
+            ...r,
+            quantity: r.quantity - (draft.lines.find((l) => l.item.id === r.item.id)?.quantity || 0),
+          }))
+          .filter((r) => r.quantity > 0),
+      )
     Taro.removeStorageSync('qiao.checkout')
     await Taro.redirectTo({ url: '/pages/order/index?id=' + id })
   }
   return (
-    <View className="pad">
+    <View className="pad checkoutPage">
       <View className="block">
         <View className="between">
           <Text className="itemname">{ship ? '收货地址' : '领取门店'}</Text>
@@ -106,29 +143,39 @@ export default function Checkout() {
                 ['address', '省市区、街道及门牌号'],
               ] as const
             ).map(([k, label]) => (
-              <Input
-                key={k}
+              <View key={k}><Text className="fieldCaption">{label}</Text><Input
                 className="field"
                 placeholder={label}
                 type={k === 'phone' ? 'number' : 'text'}
                 maxlength={k === 'phone' ? 11 : k === 'receiver' ? 50 : 240}
                 value={place[k]}
                 onInput={(e) => setPlace({ ...place, [k]: e.detail.value })}
-              />
+              /></View>
             ))}
           </>
         ) : (
           <Picker
             mode="selector"
             range={data.stores.map((s) => s.city + ' · ' + s.name)}
-            onChange={(e) => setSid(data.stores[Number(e.detail.value)].id)}
+            disabled={!data.stores.length}
+            value={Math.max(0, data.stores.findIndex((entry) => entry.id === store?.id))}
+            onChange={(e) => {
+              const selected = data.stores[Number(e.detail.value)]
+              if (selected) setSid(selected.id)
+            }}
           >
-            <View className="line">{store?.name || '无适用门店'} ▾</View>
-            <Text className="small">{store?.address}</Text>
+            <View className="line">
+              {store?.name || (data.stores.length ? '请选择门店' : '无适用门店')}
+              {!!data.stores.length && <Text className="small">▾</Text>}
+            </View>
+            {store && <Text className="small">{store.address}</Text>}
           </Picker>
         )}
+        {!ship && sid && !store && data.stores.length > 0 && (
+          <Text className="small">原选门店已无法领取，请重新选择。</Text>
+        )}
       </View>
-      {draft.lines.map((l) => (
+      {live.map((l) => (
         <View className="block flex" key={l.item.id}>
           <Image className="thumb" src={media(l.item.image)} />
           <View className="grow">
@@ -145,6 +192,17 @@ export default function Checkout() {
         {gift && <Row title="可用积分" end={String(data.wallet?.balance ?? 0)} />}
         <Row title={gift ? '本次扣除' : '合计（含运费）'} end={gift ? total + ' 积分' : yuan(total)} />
       </View>
+      {changed && (
+        <View className="block">
+          <Text className="itemname">结算信息有更新</Text>
+          {live.map((l, i) => (
+            <View className="small" key={l.item.id}>
+              {l.item.name}　{itemPrice(draft.lines[i].item)} → {itemPrice(l.item)}
+            </View>
+          ))}
+        </View>
+      )}
+      {unavailable && <View className="block">部分商品已下架、库存不足或领取方式已变，请返回重新选择。</View>}
       <Text className="small">
         {gift
           ? '兑换不再参与分红，履约前取消可退分。'
@@ -152,14 +210,15 @@ export default function Checkout() {
             ? '本地联调订单，付款步骤使用测试支付。'
             : '提交订单后可使用微信支付。'}
       </Text>
-      <Button
-        className="primary gap"
+      {gift && total>(data.wallet?.balance??0) && <View className="inlineNote">可兑换积分还差 {(total-(data.wallet?.balance??0)).toLocaleString()} 分。</View>}
+      <View className="sticky checkoutFoot"><View><Text className="small">{gift?'扣除积分':'合计'}</Text><View className={gift?'points':'price'}>{gift?total.toLocaleString()+' 分':yuan(total)}</View></View><Button
+        className="primary"
         loading={action.busy}
-        disabled={action.busy || (gift && total > (data.wallet?.balance ?? 0))}
+        disabled={action.busy || unavailable || (!ship && !store) || (gift && total > (data.wallet?.balance ?? 0))}
         onClick={() => action.run(submit)}
       >
-        {gift ? '确认兑换' : '提交订单'}
-      </Button>
+        {changed ? '按新信息确认' : gift ? '确认兑换' : '提交订单'}
+      </Button></View>
     </View>
   )
 }

@@ -48,6 +48,16 @@ final class Models {
 
   record Home(Banner banner, List<Item> featured) {}
 
+  record Options(
+      @NotNull @Size(max = 64) String styleCode,
+      @Min(0) @Max(3650) int validDays,
+      @NotNull @Size(max = 120) String certificateNo,
+      @NotNull @Size(max = 512) String certificateImage,@Size(max=1200) String packList){
+    Options(String styleCode,int validDays,String certificateNo,String certificateImage){this(styleCode,validDays,certificateNo,certificateImage,"");}
+  }
+
+  static final Options DEFAULT_OPTIONS = new Options("", 0, "", "");
+
   record ItemForm(
       @Pattern(regexp = "SALE|GIFT") @NotNull String kind,
       @NotBlank @Size(max = 80) String name,
@@ -62,7 +72,41 @@ final class Models {
       @Min(0) int tierYuan,
       @NotNull @Size(max = 200) List<@NotBlank String> storeIds,
       @Min(0) Integer expectedStock,
-      @Size(max = 40) String merchantId) {}
+      @Size(max = 40) String merchantId,
+      @Valid Options options) {
+    ItemForm(
+        String kind,
+        String name,
+        String spec,
+        String description,
+        String image,
+        int priceFen,
+        int points,
+        int stock,
+        String method,
+        boolean listed,
+        int tierYuan,
+        List<String> storeIds,
+        Integer expectedStock,
+        String merchantId) {
+      this(
+          kind,
+          name,
+          spec,
+          description,
+          image,
+          priceFen,
+          points,
+          stock,
+          method,
+          listed,
+          tierYuan,
+          storeIds,
+          expectedStock,
+          merchantId,
+          null);
+    }
+  }
 
   record StoreForm(
       @NotBlank @Size(max = 80) String name,
@@ -148,7 +192,9 @@ final class Models {
       List<Event> events,
       List<Parcel> parcels,
       List<RefundRecord> refunds,
-      List<RefundLine> returned) {}
+      List<RefundLine> returned,
+      Long voucherExpiresAt,List<Kit> kits,long serverTime,Store pickupStore) {}
+  record Kit(String itemId,String contents){}
 
   record Entry(
       long changePoints, long balance, String reason, String referenceId, long createdAt) {}
@@ -163,7 +209,8 @@ final class Models {
       long reservedTenths,
       long dueAt,
       long postedAt,
-      String reason) {}
+      String reason,
+      String referenceId) {}
 
   record IncomeTotals(long distributed, long channelTenths, long reservedTenths) {}
 

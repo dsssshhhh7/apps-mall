@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import {IncomeRecheck} from './IncomeRecheck'
 import { CalendarClock } from 'lucide-react'
 import { api, dateTime, useData, yuan } from './api'
 import { Field, Message, Table, useSave } from './ui'
@@ -23,6 +24,53 @@ interface Report {
   }[]
   rates: { effectiveAt: number; pointsPerYuan: number; actor: string }[]
 }
+function Cohort({
+  slot,
+  page,
+  turn,
+  close,
+}: {
+  slot: number
+  page: number
+  turn: (v: number) => void
+  close: () => void
+}) {
+  const r = useData<
+    {
+      orderId: string
+      memberName: string
+      amountFen: number
+      refundFen: number
+      netFen: number
+      status: string
+    }[]
+  >('/admin/settlements/' + slot + '/orders?page=' + page)
+  return (
+    <section className="surface spacing">
+      <div className="tableBar">
+        <h2>{dateTime(slot)} 逐单核对</h2>
+        <button onClick={close}>收起</button>
+      </div>
+      <Message error={r.error} loaded={!!r.data} />
+      <Table
+        heads={['订单号', '会员', '实付', '已退', '计入营业额']}
+        rows={(r.data || []).map((o) => ({
+          key: o.orderId,
+          cells: [o.orderId, o.memberName, yuan(o.amountFen), yuan(o.refundFen), yuan(o.netFen)],
+        }))}
+      />
+      {r.data && !r.data.length && !page && <p className="hint">本批次未保存逐单快照。</p>}
+      <div className="pagination">
+        <button disabled={!page} onClick={() => turn(page - 1)}>
+          上一页
+        </button>
+        <button disabled={(r.data?.length || 0) < 50} onClick={() => turn(page + 1)}>
+          下一页
+        </button>
+      </div>
+    </section>
+  )
+}
 export function Settlements() {
   const [rev, refresh] = useState(0),
     [requestKey, setKey] = useState(() => crypto.randomUUID()),
@@ -33,6 +81,9 @@ export function Settlements() {
     refresh(rev + 1)
     setKey(crypto.randomUUID())
   })
+  const [cohort, selectCohort] = useState<number | null>(null),
+    [orderPage, turnOrders] = useState(0)
+  const [review,selectReview]=useState<Report["approvals"][number]|null>(null)
   const latest = data.data?.rates[0]
   return (
     <>
@@ -124,19 +175,37 @@ export function Settlements() {
           <small>{latest ? '最近设置 · 每元预算 ' + latest.pointsPerYuan + ' 分' : '待设置预算折分'}</small>
         </div>
         <Table
-          heads={['统一发放时间', '有效营业额', '总池积分', '实际已分', '未分配']}
+          heads={['统一发放时间', '有效营业额', '总池积分', '实际已分', '未分配', '操作']}
           rows={(data.data?.days || []).map((d) => ({
             key: String(d.dueAt),
-            cells: [dateTime(d.dueAt), yuan(d.turnoverFen), d.budget, d.awarded, d.budget - d.awarded],
+            cells: [
+              dateTime(d.dueAt),
+              yuan(d.turnoverFen),
+              d.budget,
+              d.awarded,
+              d.budget - d.awarded,
+              <button
+                className="link"
+                onClick={() => {
+                  selectCohort(d.dueAt)
+                  turnOrders(0)
+                }}
+              >
+                查看订单
+              </button>,
+            ],
           }))}
         />
       </div>
+      {cohort !== null && (
+        <Cohort slot={cohort} page={orderPage} turn={turnOrders} close={() => selectCohort(null)} />
+      )}
       <div className="surface spacing">
         <div className="tableBar">
           <h2>收益发放记录</h2>
         </div>
         <Table
-          heads={['会员', '收益', '可兑换积分', '发放时间', '状态']}
+          heads={['会员', '收益', '可兑换积分', '发放时间', '状态','操作']}
           rows={(data.data?.approvals || []).map((x) => ({
             key: x.id,
             cells: [
@@ -145,12 +214,13 @@ export function Settlements() {
               x.points,
               dateTime(x.dueAt),
               <span className="pill" title={x.hold || x.reason}>
-                {x.hold ? '待重新核定' : x.posted ? '已发放' : '待发放'}
-              </span>,
+                {x.hold?.startsWith('已撤销')?'已撤销':x.hold ? '待重新核定' : x.posted ? '已发放' : '待发放'}
+              </span>,<button className="link" onClick={()=>selectReview(x)}>{x.hold&&!x.hold.startsWith("已撤销")?"重新核定":"查看依据"}</button>,
             ],
           }))}
         />
       </div>
+      {review&&<IncomeRecheck key={review.id} id={review.id} points={review.points} held={!!review.hold&&!review.hold.startsWith('已撤销')} close={()=>selectReview(null)} done={()=>{selectReview(null);refresh(rev+1)}}/>}
     </>
   )
 }

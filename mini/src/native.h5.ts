@@ -1,19 +1,26 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { App } from '@capacitor/app'
-import { Geolocation } from '@capacitor/geolocation'
+import { gcj02towgs84, wgs84togcj02 } from 'coordtransform'
 import Taro from '@tarojs/taro'
 
 export const isAndroidApp = () => Capacitor.getPlatform() === 'android'
+type Coordinates = { latitude: number; longitude: number }
 const maps = registerPlugin<{
-  open(s: { name: string; latitude: number; longitude: number }): Promise<{ opened: boolean }>
+  open(destination: Coordinates & { name: string; wgsLatitude: number; wgsLongitude: number }): Promise<{
+    status: 'opened' | 'cancelled' | 'none' | 'unavailable'
+  }>
 }>('StoreMap')
-export async function openMap(s: { name: string; latitude: number; longitude: number }) {
-  return (await maps.open(s)).opened
+const locations = registerPlugin<{ locate(): Promise<Coordinates> }>('DeviceLocation')
+
+export async function openMap({ name, latitude, longitude }: Coordinates & { name: string }) {
+  const [wgsLongitude, wgsLatitude] = gcj02towgs84(longitude, latitude)
+  return (await maps.open({ name, latitude, longitude, wgsLatitude, wgsLongitude })).status
 }
-export async function locationForStores() {
-  if (!isAndroidApp()) return Taro.getLocation({ type: 'gcj02' })
-  const p = await Geolocation.getCurrentPosition({ timeout: 10000, enableHighAccuracy: false })
-  return { latitude: p.coords.latitude, longitude: p.coords.longitude }
+export async function locationForStores(){
+  if(!isAndroidApp())return Taro.getLocation({type:'gcj02'})
+  const p=await locations.locate()
+  const [longitude,latitude]=wgs84togcj02(p.longitude,p.latitude)
+  return {latitude,longitude}
 }
 export async function hardwareBack() {
   if (!isAndroidApp()) return () => {}

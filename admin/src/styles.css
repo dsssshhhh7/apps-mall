@@ -1,13 +1,13 @@
 @import url('./workspace.css');
 :root {
-  --ink: #192e29;
-  --muted: #60716a;
+  --ink: #172e32;
+  --muted: #5d6c70;
   --forest: #145447;
-  --deep: #174a40;
-  --line: #dce4dc;
+  --deep: #123f46;
+  --line: #e0e6e4;
   --wash: #f5f7f3;
-  --pale: #e8f2eb;
-  --gold: #b79357;
+  --pale: #e7eee4;
+  --gold: #d1b37f;
   --radius: 13px;
   --rail: 216px;
   color-scheme: light;
@@ -48,8 +48,8 @@ button {
     border-color 0.15s;
 }
 button:hover {
-  background: #f2f6f1;
-  border-color: #a7bdb0;
+  background: #f1f6f5;
+  border-color: #a7c0c0;
 }
 button:disabled {
   opacity: 0.48;
@@ -59,7 +59,7 @@ button:focus-visible,
 input:focus-visible,
 select:focus-visible,
 textarea:focus-visible {
-  outline: 2px solid #38876e;
+  outline: 2px solid #3d617b;
   outline-offset: 2px;
 }
 input,
@@ -201,7 +201,7 @@ nav button.on svg {
   color: var(--forest);
 }
 nav button:hover {
-  background: #edf3ec;
+  background: #edf3f1;
 }
 .identity {
   border-top: 1px solid var(--line);
@@ -210,7 +210,7 @@ nav button:hover {
 }
 .identityAvatar,
 .avatar {
-  background: #d8e9db;
+  background: #dcebe8;
   color: var(--forest);
   display: grid;
   place-items: center;
@@ -293,7 +293,6 @@ header {
   background: #fff;
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: 0 2px 6px #193d2305;
   overflow: hidden;
 }
 .tools,
@@ -320,8 +319,8 @@ th {
   overflow-wrap: anywhere;
 }
 thead th {
-  background: #f5f7f2;
-  color: #53655a;
+  background: #f0f4f2;
+  color: #5d6c70;
   font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
@@ -388,7 +387,7 @@ tr:hover td {
 }
 .pagination b {
   font-size: 12px;
-  background: #e6efe7;
+  background: #e3efed;
   color: var(--forest);
   border-radius: 6px;
   padding: 4px 9px;

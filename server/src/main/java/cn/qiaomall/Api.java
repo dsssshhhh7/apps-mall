@@ -28,7 +28,7 @@ class Api {
 
   @GetMapping("/info")
   Map<String, Object> info() {
-    return Map.of("local", "LOCAL".equals(pay.mode()), "payment", pay.mode());
+    return Map.of("application", "qiao-mall", "local", "LOCAL".equals(pay.mode()), "payment", pay.mode());
   }
 
   @GetMapping("/home")
@@ -38,13 +38,60 @@ class Api {
 
   @GetMapping("/items")
   List<Item> items(
-      @RequestParam(defaultValue = "SALE") String kind, @RequestParam(defaultValue = "") String q) {
-    return catalog.items(kind, true, q);
+      @RequestParam(defaultValue = "SALE") String kind,
+      @RequestParam(defaultValue = "") String q,
+      @RequestParam(defaultValue = "false") boolean grouped) {
+    return grouped ? catalog.listed(kind, q) : catalog.items(kind, true, q);
   }
 
   @GetMapping("/items/{id}")
   Map<String, Object> item(@PathVariable String id) {
-    return Map.of("item", catalog.item(id, true), "storeIds", catalog.storeIds(id));
+    var item = catalog.item(id, true);
+    var options = catalog.options(id);
+    return Map.of(
+        "item",
+        item,
+        "storeIds",
+        catalog.storeIds(id),
+        "options",
+        options,
+        "variants",
+        catalog.variants(item, options),
+        "fulfiller",
+        db.sql(
+                "SELECT s.name FROM item_merchant m JOIN mall_staff s ON s.id=m.merchant_id WHERE"
+                    + " m.item_id=?")
+            .param(id)
+            .query(String.class)
+            .optional()
+            .orElse("公司总部"));
+  }
+
+  record QuoteRequest(
+      @jakarta.validation.constraints.NotEmpty @jakarta.validation.constraints.Size(max = 30)
+          List<@jakarta.validation.constraints.NotBlank String> ids) {}
+
+  record Quote(List<Item> items, List<String> allowedStores) {}
+
+  @PostMapping("/checkout/quote")
+  Quote quote(@Valid @RequestBody QuoteRequest form) {
+    var ids = new LinkedHashSet<>(form.ids());
+    var items =
+        db.sql("SELECT * FROM mall_item WHERE id IN (:ids) AND listed=TRUE")
+            .param("ids", ids)
+            .query(Item.class)
+            .list();
+    var stores =
+        items.stream().anyMatch(i -> !"SHIP".equals(i.method()))
+            ? db.sql(
+                    "SELECT store_id FROM item_store WHERE item_id IN (:ids) GROUP BY store_id"
+                        + " HAVING COUNT(*)=:n ORDER BY store_id")
+                .param("ids", ids)
+                .param("n", ids.size())
+                .query(String.class)
+                .list()
+            : List.<String>of();
+    return new Quote(items, stores);
   }
 
   @GetMapping("/stores")
@@ -72,8 +119,8 @@ class Api {
   }
 
   @GetMapping("/me/wallet")
-  Wallet wallet(HttpServletRequest r) {
-    return orders.wallet(auth.member(r).id());
+  Wallet wallet(HttpServletRequest r, @RequestParam(defaultValue = "0") int page) {
+    return orders.wallet(auth.member(r).id(), page);
   }
 
   @PostMapping("/me/orders")
@@ -144,6 +191,8 @@ class Api {
     return Map.of(
         "item",
         catalog.item(id, false),
+        "options",
+        catalog.options(id),
         "storeIds",
         catalog.storeIds(id),
         "merchantId",
@@ -205,6 +254,15 @@ class Api {
     return orders.counts(auth.staff(r), q, pickup, kind);
   }
 
+  record VoucherCode(
+      @jakarta.validation.constraints.NotBlank @jakarta.validation.constraints.Size(max = 32)
+          String code) {}
+
+  @PostMapping("/admin/verification/lookup")
+  Map<String, String> voucher(HttpServletRequest r, @Valid @RequestBody VoucherCode f) {
+    return Map.of("id", orders.findVoucher(auth.staff(r), f.code()));
+  }
+
   @GetMapping("/admin/orders/{id}")
   OrderDetail staffOrder(HttpServletRequest r, @PathVariable String id) {
     return orders.detail(auth.staff(r), id);
@@ -232,18 +290,27 @@ class Api {
       @RequestParam(defaultValue = "") String q,
       @RequestParam(defaultValue = "0") int page) {
     auth.finance(r);
-    return db.sql(
-            "SELECT id,name,points,created_at FROM mall_member WHERE name LIKE ? OR id=? ORDER BY"
-                + " created_at DESC,id LIMIT 30 OFFSET ?")
-        .params("%" + q + "%", q, Math.clamp((long) page, 0, 100000) * 30)
+    String query = q.trim();
+    String sql = "SELECT m.id,m.name,m.points,m.created_at FROM mall_member m";
+    List<Object> args = new ArrayList<>();
+    if (!query.isEmpty()) {
+      sql +=
+          " WHERE m.name LIKE ? OR m.id LIKE ? OR EXISTS(SELECT 1 FROM legacy_member l WHERE"
+              + " l.member_id=m.id AND (l.legacy_no LIKE ? OR l.phone_tail=?))";
+      args.addAll(List.of("%" + query + "%", "%" + query + "%", "%" + query + "%", query));
+    }
+    args.add(Math.clamp((long) page, 0, 100000) * 30);
+    return db.sql(sql + " ORDER BY m.created_at DESC,m.id LIMIT 30 OFFSET ?")
+        .params(args)
         .query(Member.class)
         .list();
   }
 
   @GetMapping("/admin/members/{id}/wallet")
-  Wallet account(HttpServletRequest r, @PathVariable String id) {
+  Wallet account(
+      HttpServletRequest r, @PathVariable String id, @RequestParam(defaultValue = "0") int page) {
     auth.finance(r);
-    return orders.wallet(id);
+    return orders.wallet(id, page);
   }
 
   @PostMapping("/admin/members/{id}/points")

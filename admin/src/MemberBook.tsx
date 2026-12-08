@@ -14,6 +14,7 @@ import {
   WalletCards,
 } from 'lucide-react'
 import { dateTime, useData, type Editor } from './api'
+import { LegacyImport } from './LegacyImport'
 import { Message, Table } from './ui'
 interface Member {
   id: string
@@ -45,6 +46,7 @@ export function MemberBook({ rev, open }: { rev: number; open: (e: Editor) => vo
     rev + reload,
   )
   const totals = summary.data?.totals
+  const [legacy, setLegacy] = useState(false)
   const wallet = (id: string) => open({ page: 'wallet', id })
   return (
     <>
@@ -52,11 +54,15 @@ export function MemberBook({ rev, open }: { rev: number; open: (e: Editor) => vo
         <div>
           <h1>会员账本</h1>
         </div>
-        <button className="quiet" onClick={() => refresh((v) => v + 1)}>
-          <RefreshCw size={15} />
-          刷新
-        </button>
+        <div className="actions">
+          <button onClick={() => setLegacy(true)}>历史会员接入</button>
+          <button className="quiet" onClick={() => refresh((v) => v + 1)}>
+            <RefreshCw size={15} />
+            刷新
+          </button>
+        </div>
       </div>
+      {legacy && <LegacyImport close={() => setLegacy(false)} changed={() => refresh((v) => v + 1)} />}
       <div className="bookMetrics">
         <section className="bookMetric featuredMetric">
           <div className="metricLabel">
@@ -67,7 +73,6 @@ export function MemberBook({ rev, open }: { rev: number; open: (e: Editor) => vo
             {number(totals?.balance)}
             <span>积分</span>
           </div>
-          <div className="rings" aria-hidden="true" />
         </section>
         <section className="bookMetric">
           <div className="metricLabel">
@@ -112,7 +117,7 @@ export function MemberBook({ rev, open }: { rev: number; open: (e: Editor) => vo
             <Search size={16} />
             <input
               type="search"
-              placeholder="查会员姓名或编号"
+              placeholder="查姓名、编号或尾号"
               value={term}
               onChange={(e) => {
                 set(e.target.value)

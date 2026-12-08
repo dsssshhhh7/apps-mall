@@ -15,6 +15,8 @@ import {
   labels,
   delivery,
 } from './api'
+import { ReturnStock } from './ReturnStock'
+import { LedgerSource } from './LedgerSource'
 import { Field, Upload, Message, useSave, Cell } from './ui'
 interface Done {
   done: () => void
@@ -43,6 +45,7 @@ const blankItem = (kind: Kind) => ({
   tierYuan: 0,
   storeIds: [] as string[],
   merchantId: '',
+  options: { styleCode: '', validDays: 0, certificateNo: '', certificateImage: '',packList:'' },
 })
 type ItemForm = ReturnType<typeof blankItem>
 function ProductForm({
@@ -69,6 +72,7 @@ function ProductForm({
             priceFen: Math.round(Number(price) * 100),
             expectedStock: id ? initial.stock : null,
             merchantId: f.method === 'SHIP' ? f.merchantId || null : null,
+            options: { ...f.options, validDays: f.method === 'SHIP' ? 0 : f.options.validDays },
           }),
         )
       }}
@@ -79,6 +83,14 @@ function ProductForm({
       <Field label="规格">
         <input required maxLength={80} value={f.spec} onChange={(e) => update('spec', e.target.value)} />
       </Field>
+      <Field label="同款款号（多规格共用，可选）">
+        <input
+          maxLength={64}
+          value={f.options.styleCode}
+          onChange={(e) => update('options', { ...f.options, styleCode: e.target.value })}
+        />
+      </Field>
+      <Field label="每套装箱清单（可选）"><textarea maxLength={1200} value={f.options.packList} onChange={e=>update("options",{...f.options,packList:e.target.value})} placeholder="每行填写商品、规格和每套件数"/></Field>
       <Upload label="商品图片" value={f.image} onChange={(v) => update('image', v)} />
       <Field label="介绍">
         <textarea
@@ -186,6 +198,32 @@ function ProductForm({
         </Field>
       )}
       <Message error={merchants.error || tiers.error} />
+      {f.method !== 'SHIP' && (
+        <Field label="到店凭证有效天数（0 为长期）">
+          <input
+            type="number"
+            min="0"
+            max="3650"
+            value={f.options.validDays}
+            onChange={(e) => update('options', { ...f.options, validDays: Number(e.target.value) })}
+          />
+        </Field>
+      )}
+      <details className="section">
+        <summary>注册或备案信息</summary>
+        <Field label="注册或备案信息（可选）">
+          <input
+            maxLength={120}
+            value={f.options.certificateNo}
+            onChange={(e) => update('options', { ...f.options, certificateNo: e.target.value })}
+          />
+        </Field>
+        <Upload
+          label="资质凭证图片"
+          value={f.options.certificateImage}
+          onChange={(v) => update('options', { ...f.options, certificateImage: v })}
+        />
+      </details>
       <label className="check">
         <input type="checkbox" checked={f.listed} onChange={(e) => update('listed', e.target.checked)} />
         上架展示
@@ -201,8 +239,14 @@ export function ProductEditor({ id, kind, done }: { id?: string; kind: Kind } & 
   useEffect(() => {
     if (id) {
       const ctl = new AbortController()
-      api<{ item: Item; storeIds: string[]; merchantId: string }>('/admin/items/' + id, undefined, ctl.signal)
-        .then((v) => setInitial({ ...v.item, storeIds: v.storeIds, merchantId: v.merchantId }))
+      api<{ item: Item; storeIds: string[]; merchantId: string; options: ItemForm['options'] }>(
+        '/admin/items/' + id,
+        undefined,
+        ctl.signal,
+      )
+        .then((v) =>
+          setInitial({ ...v.item, storeIds: v.storeIds, merchantId: v.merchantId, options: v.options }),
+        )
         .catch((e) => {
           if (!ctl.signal.aborted) errSet(e.message)
         })
@@ -257,7 +301,7 @@ function StoreForm({ initial, done }: { initial: Store } & Done) {
       ))}
       <div className="pair">
         {(['longitude', 'latitude'] as const).map((k) => (
-          <Field key={k} label={k === 'longitude' ? '地图经度' : '地图纬度'}>
+          <Field key={k} label={k === 'longitude' ? '地图经度（GCJ-02）' : '地图纬度（GCJ-02）'}>
             <input
               required
               type="number"
@@ -311,7 +355,7 @@ export function ClerkEditor({ done }: Done) {
     </form>
   )
 }
-export function OrderEditor({ id, user, done }: { id: string; user: Identity } & Done) {
+export function OrderEditor({ id, user, done, code }: { id: string; user: Identity; code?: string } & Done) {
   const result = useData<OrderDetail>('/admin/orders/' + id),
     a = useSave(done)
   if (!result.data) return <Message error={result.error} loaded={false} />
@@ -332,7 +376,7 @@ export function OrderEditor({ id, user, done }: { id: string; user: Identity } &
       </div>
       <div className="section">
         {lines.map((l) => (
-          <Cell key={l.itemId} title={l.name} image={l.image} sub={l.spec + '　× ' + l.quantity} />
+          <Cell key={l.itemId} title={l.name} image={l.image} sub={l.spec + '　× ' + l.quantity+'　'+(result.data?.kits?.find(k=>k.itemId===l.itemId)?.contents||'')} />
         ))}
       </div>
       <dl>
@@ -387,6 +431,9 @@ export function OrderEditor({ id, user, done }: { id: string; user: Identity } &
           ))}
         </>
       )}
+      {user.role === 'ADMIN' && (result.data.refunds.length > 0 || o.status === 'REFUNDED') && (
+        <ReturnStock id={id} />
+      )}
       <h3>订单进度</h3>
       {events.map((e, i) => (
         <p className="timeline" key={i}>
@@ -418,7 +465,7 @@ export function OrderEditor({ id, user, done }: { id: string; user: Identity } &
           )}
           {action !== 'refund' && (
             <Field label={action === 'verify' ? '会员出示的核销码' : '快递公司和运单号'}>
-              <input required name="value" maxLength={120} />
+              <input required name="value" maxLength={120} defaultValue={action === 'verify' ? code : ''} />
             </Field>
           )}
           <Save
@@ -430,8 +477,15 @@ export function OrderEditor({ id, user, done }: { id: string; user: Identity } &
     </>
   )
 }
-export function WalletEditor({ id, done, admin }: { id: string; admin: boolean } & Done) {
-  const result = useData<Wallet>('/admin/members/' + id + '/wallet'),
+export function WalletEditor({
+  id,
+  done,
+  admin,
+  openOrder,
+}: { id: string; admin: boolean; openOrder: (id: string) => void } & Done) {
+  const [page, turn] = useState(0),
+    [reference, trace] = useState('')
+  const result = useData<Wallet>('/admin/members/' + id + '/wallet?page=' + page),
     a = useSave(done)
   const [requestKey] = useState(() => crypto.randomUUID())
   if (!result.data) return <Message error={result.error} loaded={false} />
@@ -445,16 +499,47 @@ export function WalletEditor({ id, done, admin }: { id: string; admin: boolean }
       <dl>
         <dt>有效套餐累计上限</dt>
         <dd>{w.capPoints.toLocaleString()} 分</dd>
+        <dt>50% 渠道记录</dt>
+        <dd>{(w.totals.channelTenths / 10).toLocaleString()} 分</dd>
+        <dt>20% 留存记录</dt>
+        <dd>{(w.totals.reservedTenths / 10).toLocaleString()} 分</dd>
         <dt>累计已分 / 剩余额度</dt>
         <dd>
           {w.totals.distributed.toLocaleString()} /{' '}
           {Math.max(0, w.capPoints - w.totals.distributed).toLocaleString()} 分
         </dd>
       </dl>
+      {w.incomes.length > 0 && (
+        <>
+          <h3>分红与收益</h3>
+          {w.incomes.map((x) => (
+            <div className="timeline" key={x.referenceId}>
+              <button className="link" onClick={() => trace(x.referenceId)}>
+                {x.reason} · {x.gross} 分
+              </button>
+              <small>
+                {dateTime(x.dueAt)}　可兑换 +{x.redeemable}
+              </small>
+            </div>
+          ))}
+        </>
+      )}
+      {reference && (
+        <LedgerSource
+          key={reference}
+          member={id}
+          reference={reference}
+          close={() => trace('')}
+          order={admin ? openOrder : undefined}
+        />
+      )}
       <h3>积分明细</h3>
       {w.entries.map((e) => (
         <div className="timeline" key={e.referenceId}>
-          {e.reason}　
+          <button className="link" onClick={() => trace(e.referenceId)}>
+            {e.reason}
+          </button>
+          　
           <b>
             {e.changePoints > 0 ? '+' : ''}
             {e.changePoints}
@@ -464,6 +549,19 @@ export function WalletEditor({ id, done, admin }: { id: string; admin: boolean }
           </small>
         </div>
       ))}
+      {(page > 0 || Math.max(w.entries.length, w.incomes.length) === 100) && (
+        <div className="pagination">
+          <button disabled={!page} onClick={() => turn(page - 1)}>
+            上一页
+          </button>
+          <button
+            disabled={Math.max(w.entries.length, w.incomes.length) < 100}
+            onClick={() => turn(page + 1)}
+          >
+            下一页
+          </button>
+        </div>
+      )}
       {admin && (
         <form
           className="section"
@@ -489,7 +587,12 @@ export function WalletEditor({ id, done, admin }: { id: string; admin: boolean }
           <Save {...a} label="确认入账" />
         </form>
       )}
-      {w.entries.some((e) => e.referenceId.startsWith('grant:') || e.referenceId === 'local-opening') && (
+      {w.entries.some(
+        (e) =>
+          e.referenceId.startsWith('grant:') ||
+          e.referenceId.startsWith('opening:') ||
+          e.referenceId === 'local-opening',
+      ) && (
         <form
           className="section"
           onSubmit={(e) => {
@@ -502,7 +605,12 @@ export function WalletEditor({ id, done, admin }: { id: string; admin: boolean }
           <Field label="原积分流水">
             <select required name="referenceId">
               {w.entries
-                .filter((e) => e.referenceId.startsWith('grant:') || e.referenceId === 'local-opening')
+                .filter(
+                  (e) =>
+                    e.referenceId.startsWith('grant:') ||
+                    e.referenceId.startsWith('opening:') ||
+                    e.referenceId === 'local-opening',
+                )
                 .map((e) => (
                   <option key={e.referenceId} value={e.referenceId}>
                     {dateTime(e.createdAt)} · {e.reason} · {e.changePoints} 分
@@ -520,11 +628,13 @@ export function WalletEditor({ id, done, admin }: { id: string; admin: boolean }
   )
 }
 export function EditorPanel({
+  openOrder,
   editor,
   user,
   close,
   done,
 }: {
+  openOrder: (id: string) => void
   editor: Editor
   user: Identity
   close: () => void
@@ -561,9 +671,9 @@ export function EditorPanel({
           ) : editor.page === 'store' ? (
             <StoreEditor id={editor.id} done={done} />
           ) : editor.page === 'order' ? (
-            <OrderEditor id={editor.id!} user={user} done={done} />
+            <OrderEditor id={editor.id!} user={user} done={done} code={editor.code} />
           ) : editor.page === 'wallet' ? (
-            <WalletEditor id={editor.id!} done={done} admin={user.role === 'ADMIN'} />
+            <WalletEditor id={editor.id!} done={done} admin={user.role === 'ADMIN'} openOrder={openOrder} />
           ) : (
             <ClerkEditor done={done} />
           )}

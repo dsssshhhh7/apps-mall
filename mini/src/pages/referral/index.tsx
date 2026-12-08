@@ -19,7 +19,7 @@ export default function Referrals() {
   }))
   if (!data || error) return <Notice error={error} retry={refresh} />
   return (
-    <View className="pad">
+    <View className="pad referralPage">
       <View className="wallet">
         <Text>推荐产生的有效销售额</Text>
         <Text className="balance">{yuan(data.sales.referredFen)}</Text>
