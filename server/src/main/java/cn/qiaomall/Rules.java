@@ -24,8 +24,7 @@ class Rules {
     this.catalog = catalog;
   }
 
-  record Rule(
-      int tierYuan, int multiple, int draftMultiple, int share, int poolLevel, boolean draft) {}
+  record Rule(int tierYuan, int multiple, Integer poolLevel, Draft draft) {}
 
   record Edit(@Min(1) @Max(100) int multiple, @Min(1) @Max(5) Integer poolLevel) {}
 
@@ -47,19 +46,11 @@ class Rules {
     var ids = new TreeSet<>(active.keySet());
     ids.addAll(drafts.keySet());
     var out = new ArrayList<Rule>();
-    int[] weights = {40, 30, 15, 10, 5};
     for (int id : ids) {
       var a = active.get(id);
-      var d = drafts.get(id);
-      int level = d != null && d.poolLevel() != null ? d.poolLevel() : a.poolLevel();
       out.add(
           new Rule(
-              id,
-              a == null ? 0 : a.multiple(),
-              d == null ? a.multiple() : d.multiple(),
-              weights[level - 1],
-              level,
-              d != null));
+              id, a == null ? 0 : a.multiple(), a == null ? null : a.poolLevel(), drafts.get(id)));
     }
     return out;
   }

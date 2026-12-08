@@ -61,9 +61,21 @@ class PointReview {
   @Transactional
   public void propose(HttpServletRequest req, @Valid @RequestBody Proposal f) {
     var actor = auth.finance(req);
-    if (!f.referenceId().startsWith("grant:")
-        && !f.referenceId().startsWith("opening:")
-        && !f.referenceId().equals("local-opening")) throw MallException.bad("此入口用于冲正期初余额或人工补分");
+    String reference = f.referenceId();
+    boolean openingOrGrant =
+        reference.startsWith("grant:")
+            || reference.startsWith("opening:")
+            || reference.equals("local-opening");
+    if (!openingOrGrant
+        && !db.sql(
+                """
+                SELECT EXISTS(SELECT 1 FROM income_entry
+                  WHERE member_id=? AND reference_id=? AND kind IN ('MANAGEMENT','SALES')
+                    AND redeemable=gross AND gross>0 AND channel_tenths=0 AND reserved_tenths=0)
+                """)
+            .params(f.memberId(), reference)
+            .query(Boolean.class)
+            .single()) throw MallException.bad("此入口用于冲正期初、人工补分或全额计入可兑换积分的提成和管理津贴");
     var entry =
         db.sql("SELECT id FROM point_entry WHERE member_id=? AND reference_id=? FOR UPDATE")
             .params(f.memberId(), f.referenceId())
@@ -109,7 +121,7 @@ class PointReview {
     if (actor.id().equals(d.proposer())) throw MallException.bad("请由另一位财务或总部账号复核");
     if (f.approve()) {
       orders.lockMember(d.memberId());
-      orders.points(d.memberId(), -d.points(), "人工积分冲正 · " + actor.name(), "reverse:" + id);
+      orders.points(d.memberId(), -d.points(), "积分冲正 · " + actor.name(), "reverse:" + id);
     }
     db.sql("UPDATE point_correction SET reviewer=?,reviewed_at=?,state=? WHERE id=?")
         .params(actor.id(), clock.millis(), f.approve() ? "APPROVED" : "REJECTED", id)

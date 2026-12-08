@@ -75,12 +75,22 @@ class Orders {
             .param(id)
             .query(RefundLine.class)
             .list(),
-        expiry,db.sql("SELECT item_id,contents FROM order_kit WHERE order_id=? ORDER BY item_id").param(id).query(Kit.class).list(),clock.millis(),o.storeId()==null?null:catalog.store(o.storeId()));
+        expiry,
+        db.sql("SELECT item_id,contents FROM order_kit WHERE order_id=? ORDER BY item_id")
+            .param(id)
+            .query(Kit.class)
+            .list(),
+        clock.millis(),
+        o.storeId() == null ? null : catalog.store(o.storeId()),
+        u.isAdmin() && "SHIP".equals(o.method()) && Set.of("WAIT_PAY", "PAID").contains(o.status())
+            ? unassignedItemIds(id)
+            : List.of());
   }
 
   List<Parcel> parcels(String id) {
     return db.sql(
-            "SELECT p.merchant_id, COALESCE(s.name,'总部') merchant_name,p.tracking,p.shipped_at FROM"
+            "SELECT p.merchant_id, COALESCE(s.name,CASE WHEN p.shipped_at IS NULL THEN '待分派商家'"
+                + " ELSE '总部（历史发货）' END) merchant_name,p.tracking,p.shipped_at FROM"
                 + " order_parcel p LEFT JOIN mall_staff s ON s.id=p.merchant_id WHERE p.order_id=?"
                 + " AND (p.shipped_at IS NOT NULL OR EXISTS (SELECT 1 FROM parcel_line x JOIN"
                 + " order_line l ON l.order_id=x.order_id AND l.item_id=x.item_id LEFT JOIN"
@@ -89,6 +99,24 @@ class Orders {
                 + " l.quantity>COALESCE(r.quantity,0))) ORDER BY p.merchant_id")
         .param(id)
         .query(Parcel.class)
+        .list();
+  }
+
+  private static final String UNASSIGNED_LINES =
+      """
+         order_line l
+         LEFT JOIN returned_line r ON r.order_id=l.order_id AND r.item_id=l.item_id
+         LEFT JOIN parcel_line x ON x.order_id=l.order_id AND x.item_id=l.item_id
+         LEFT JOIN order_parcel p ON p.order_id=x.order_id AND p.merchant_id=x.merchant_id
+        WHERE l.quantity>COALESCE(r.quantity,0)
+          AND (x.merchant_id IS NULL OR (x.merchant_id='HQ' AND p.shipped_at IS NULL))
+      """;
+
+  private List<String> unassignedItemIds(String id) {
+    return db.sql(
+            "SELECT l.item_id FROM " + UNASSIGNED_LINES + " AND l.order_id=? ORDER BY l.item_id")
+        .param(id)
+        .query(String.class)
         .list();
   }
 
@@ -148,7 +176,13 @@ class Orders {
       sql.append(
           " AND (o.status IN ('REFUND_REQUESTED','REFUNDING','REFUNDED') OR EXISTS(SELECT 1 FROM"
               + " sale_refund f WHERE f.order_id=o.id))");
-    else if (!status.isBlank()) {
+    else if ("UNASSIGNED".equals(status)) {
+      if (!u.isAdmin()) throw MallException.denied();
+      sql.append(
+              " AND o.method='SHIP' AND o.status IN ('WAIT_PAY','PAID') AND EXISTS (SELECT 1 FROM ")
+          .append(UNASSIGNED_LINES)
+          .append(" AND l.order_id=o.id)");
+    } else if (!status.isBlank()) {
       sql.append(" AND o.status=?");
       args.add(status);
     }
@@ -270,6 +304,17 @@ class Orders {
             || form.address().isBlank()
             || form.phone() == null
             || !form.phone().matches("1[0-9]{10}"))) throw MallException.bad("请填写收件人、11 位手机号和详细地址");
+    var sellers = new HashMap<String, String>();
+    if (ship) {
+      db.sql("SELECT item_id,merchant_id FROM item_merchant WHERE item_id IN (:items) FOR UPDATE")
+          .param("items", cart.stream().map(OrderLine::itemId).toList())
+          .query((rs, n) -> Map.entry(rs.getString(1), rs.getString(2)))
+          .list()
+          .forEach(row -> sellers.put(row.getKey(), row.getValue()));
+      for (var line : cart)
+        if (!sellers.containsKey(line.itemId()))
+          throw MallException.bad(line.name() + " 暂未安排发货商家，请联系商城");
+    }
     String id = Auth.id();
     boolean gift = "GIFT".equals(kind);
     String status = gift ? (ship ? "PAID" : "WAIT_VERIFY") : "WAIT_PAY";
@@ -319,18 +364,14 @@ class Orders {
     }
     db.sql("INSERT INTO order_kit SELECT l.order_id,l.item_id,k.contents FROM order_line l JOIN item_kit k ON k.item_id=l.item_id WHERE l.order_id=?").param(id).update();
     if (ship) {
-      db.sql(
-              "INSERT INTO order_parcel(order_id,merchant_id) SELECT DISTINCT l.order_id,"
-                  + " COALESCE(m.merchant_id,'HQ') FROM order_line l LEFT JOIN item_merchant m ON"
-                  + " m.item_id=l.item_id WHERE l.order_id=?")
-          .param(id)
-          .update();
-      db.sql(
-              "INSERT INTO parcel_line SELECT l.order_id,l.item_id,COALESCE(m.merchant_id,'HQ')"
-                  + " FROM order_line l LEFT JOIN item_merchant m ON m.item_id=l.item_id WHERE"
-                  + " l.order_id=?")
-          .param(id)
-          .update();
+      for (String seller : new TreeSet<>(sellers.values()))
+        db.sql("INSERT INTO order_parcel(order_id,merchant_id) VALUES(?,?)")
+            .params(id, seller)
+            .update();
+      for (var line : cart)
+        db.sql("INSERT INTO parcel_line VALUES(?,?,?)")
+            .params(id, line.itemId(), sellers.get(line.itemId()))
+            .update();
     }
     if (!gift)
       db.sql(
@@ -667,50 +708,68 @@ class Orders {
     event(id, "PARTIAL_REFUND", "部分退款完成");
     if ("PAID".equals(original)
         && parcels(id).stream().allMatch(p -> p.shippedAt() != null)
+        && unassignedItemIds(id).isEmpty()
         && !shippedItems.isEmpty()) original = "SHIPPED";
     change(id, original, "剩余商品继续履约");
   }
 
   @Transactional
   public void ship(Identity u, String id, String tracking) {
-    ship(u, id, tracking, null);
-  }
-
-  @Transactional
-  public void ship(Identity u, String id, String tracking, String merchantId) {
-    if (!u.isAdmin() && !"MERCHANT".equals(u.role())) throw MallException.denied();
+    if (!"MERCHANT".equals(u.role())) throw MallException.denied();
     OrderRow o = load(id, true);
     var packages = parcels(id);
-    String owner = "MERCHANT".equals(u.role()) ? u.id() : merchantId;
-    if (owner == null && packages.size() == 1) owner = packages.getFirst().merchantId();
-    if (owner == null && packages.size() > 1) throw MallException.bad("请选择要发货的包裹");
-    if (owner != null) {
-      String key = owner;
-      var parcel =
-          packages.stream()
-              .filter(p -> p.merchantId().equals(key))
-              .findFirst()
-              .orElseThrow(MallException::missing);
-      if (parcel.shippedAt() != null
-          && parcel.tracking().equals(tracking == null ? "" : tracking.trim())) return;
-      if (parcel.shippedAt() != null) throw MallException.bad("该包裹已经发货");
-    }
+    var parcel =
+        packages.stream()
+            .filter(p -> p.merchantId().equals(u.id()))
+            .findFirst()
+            .orElseThrow(MallException::missing);
+    if (parcel.shippedAt() != null
+        && parcel.tracking().equals(tracking == null ? "" : tracking.trim())) return;
+    if (parcel.shippedAt() != null) throw MallException.bad("该包裹已经发货");
     if (!"PAID".equals(o.status()) || !"SHIP".equals(o.method()))
       throw MallException.bad("订单当前不能发货");
     if (tracking == null || tracking.isBlank()) throw MallException.bad("请输入快递公司及单号");
-    if (owner != null) {
-      db.sql("UPDATE order_parcel SET tracking=?,shipped_at=? WHERE order_id=? AND merchant_id=?")
-          .params(tracking.trim(), clock.millis(), id, owner)
-          .update();
-      if (packages.stream().filter(p -> p.shippedAt() == null).count() > 1) {
-        event(id, "PARCEL_SHIPPED", u.name());
-        return;
-      }
+    db.sql("UPDATE order_parcel SET tracking=?,shipped_at=? WHERE order_id=? AND merchant_id=?")
+        .params(tracking.trim(), clock.millis(), id, u.id())
+        .update();
+    if (packages.stream().filter(p -> p.shippedAt() == null).count() > 1
+        || !unassignedItemIds(id).isEmpty()) {
+      event(id, "PARCEL_SHIPPED", u.name());
+      return;
     }
     db.sql("UPDATE mall_order SET tracking=? WHERE id=?")
         .params(packages.size() > 1 ? "" : tracking.trim(), id)
         .update();
     change(id, "SHIPPED", u.name());
+  }
+
+  @Transactional
+  public void assignMerchant(Identity u, String id, String itemId, String merchantId) {
+    if (!u.isAdmin()) throw MallException.denied();
+    var order = load(id, true);
+    if (!"SHIP".equals(order.method()) || !Set.of("WAIT_PAY", "PAID").contains(order.status()))
+      throw MallException.bad("当前订单不可分派发货商家");
+    if (itemId == null || merchantId == null || !catalog.merchantExists(merchantId))
+      throw MallException.bad("请选择有效的发货商家和待分派商品");
+    if (!unassignedItemIds(id).contains(itemId)) throw MallException.bad("该商品已分派或无待发数量");
+    if (parcels(id).stream()
+        .anyMatch(p -> p.merchantId().equals(merchantId) && p.shippedAt() != null))
+      throw MallException.bad("该商家的现有包裹已发货，请选择其他可发货商家");
+    db.sql(
+            "INSERT INTO order_parcel(order_id,merchant_id) VALUES(?,?)"
+                + " ON DUPLICATE KEY UPDATE merchant_id=merchant_id")
+        .params(id, merchantId)
+        .update();
+    db.sql("INSERT INTO parcel_line VALUES(?,?,?) ON DUPLICATE KEY UPDATE merchant_id=?")
+        .params(id, itemId, merchantId, merchantId)
+        .update();
+    db.sql(
+            "DELETE FROM order_parcel WHERE order_id=? AND merchant_id='HQ' AND shipped_at IS NULL"
+                + " AND NOT EXISTS(SELECT 1 FROM parcel_line WHERE order_id=? AND"
+                + " merchant_id='HQ')")
+        .params(id, id)
+        .update();
+    event(id, "MERCHANT_ASSIGNED", u.name());
   }
 
   @Transactional

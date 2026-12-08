@@ -154,6 +154,10 @@ CREATE TABLE IF NOT EXISTS referred_order (
 CREATE TABLE IF NOT EXISTS settlement_policy (
   effective_at BIGINT PRIMARY KEY, points_per_yuan DECIMAL(12,4) NOT NULL, actor VARCHAR(80) NOT NULL
 );
+CREATE TABLE IF NOT EXISTS settlement_backfill (
+  first_due_at BIGINT PRIMARY KEY, before_due_at BIGINT NOT NULL, release_at BIGINT NOT NULL,
+  FOREIGN KEY(first_due_at) REFERENCES settlement_policy(effective_at)
+);
 CREATE TABLE IF NOT EXISTS settlement_source (
   order_id VARCHAR(36) PRIMARY KEY, due_at BIGINT NOT NULL, INDEX idx_source_due(due_at,order_id),
   FOREIGN KEY(order_id) REFERENCES mall_order(id)
@@ -198,6 +202,12 @@ CREATE TABLE IF NOT EXISTS income_approval (
   posted BOOLEAN NOT NULL DEFAULT FALSE, INDEX idx_approval_due(posted,due_at),
   FOREIGN KEY(member_id) REFERENCES mall_member(id)
 );
+CREATE TABLE IF NOT EXISTS sales_checked_approval (
+  due_at BIGINT NOT NULL,member_id VARCHAR(40) NOT NULL,approval_id VARCHAR(60) NOT NULL UNIQUE,
+  PRIMARY KEY(due_at,member_id),
+  FOREIGN KEY(due_at,member_id) REFERENCES sales_result(due_at,member_id),
+  FOREIGN KEY(approval_id) REFERENCES income_approval(id)
+);
 CREATE TABLE IF NOT EXISTS income_basis (
   approval_id VARCHAR(60) NOT NULL,order_id VARCHAR(36) NOT NULL,net_fen INT NOT NULL,
   PRIMARY KEY(approval_id,order_id),FOREIGN KEY(approval_id) REFERENCES income_approval(id),FOREIGN KEY(order_id) REFERENCES mall_order(id)
@@ -215,6 +225,10 @@ CREATE TABLE IF NOT EXISTS management_statement (
  net_fen BIGINT NOT NULL,assessed_fen BIGINT NOT NULL,basis_fen BIGINT NOT NULL,rank_name VARCHAR(12) NOT NULL,
  rate INT NOT NULL,amount_fen BIGINT NOT NULL,points BIGINT NOT NULL,reason VARCHAR(80) NOT NULL,actor VARCHAR(80) NOT NULL,
  UNIQUE(member_id,start_day,end_day),FOREIGN KEY(member_id) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS management_assessment (
+ statement_id VARCHAR(60) PRIMARY KEY, assessed_fen BIGINT,
+ FOREIGN KEY(statement_id) REFERENCES management_statement(id)
 );
 CREATE TABLE IF NOT EXISTS store_statement (
  id VARCHAR(60) PRIMARY KEY,store_id VARCHAR(40) NOT NULL,partner_id VARCHAR(40) NOT NULL,allowance_member VARCHAR(40),

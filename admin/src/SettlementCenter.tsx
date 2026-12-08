@@ -56,6 +56,8 @@ interface Sale {
   carryOut: number
   awarded: number
   mode: string
+  confirmedPoints: number | null
+  posted: boolean
 }
 function Sales() {
   const [date, setDate] = useState(day(-2)),
@@ -111,7 +113,7 @@ function Sales() {
           </div>
           <p className="hint">
             从今天的营业额起生效。按符合代数条件的其他会员当天套餐分红的 10%
-            核算，积分尾数跨日累计。销售提成由公司另列。
+            核算，不足 1 分的尾数跨日累计，销售提成单独记账。有效套餐分满后暂停提成，复购形成新额度后恢复。
           </p>
           <Message error={a.error} />
           <button className="primary" disabled={a.busy}>
@@ -148,7 +150,11 @@ function Sales() {
               v.units,
               '上 ' + v.upDepth + ' / 下 ' + v.downDepth,
               v.basePoints + ' 分',
-              v.awarded + ' 分',
+              v.mode === 'CHECKED'
+                ? v.confirmedPoints == null
+                  ? '可核定 ' + v.awarded + ' 分'
+                  : v.confirmedPoints + ' 分 · ' + (v.posted ? '已发放' : '已核定')
+                : v.awarded + ' 分',
               <button
                 className="link"
                 onClick={() => {
@@ -188,7 +194,7 @@ function SaleSources({
   step: (n: number) => void
   close: () => void
 }) {
-  const r = useData<{ name: string; direction: string; depth: number; basePoints: number }[]>(
+  const r = useData<{ name: string; direction: string; depth: number; basePoints: number; orderId: string | null }[]>(
     '/admin/sales-commissions/' + member.memberId + '/sources?businessDate=' + date + '&page=' + page,
   )
   return (
@@ -201,7 +207,7 @@ function SaleSources({
         </header>
         <article>
           <div className="balance">
-            <small>本次提成</small>
+            <small>{member.mode === 'CHECKED' ? '全部来源可核定的积分' : '本次提成'}</small>
             <strong>{member.awarded} 分</strong>
           </div>
           <p className="hint">
@@ -210,10 +216,14 @@ function SaleSources({
           </p>
           <Message error={r.error} />
           <Table
-            heads={['来源会员', '关系', '套餐分红']}
+            heads={['来源会员 / 分红订单号', '关系', '套餐分红']}
             rows={(r.data || []).map((x, i) => ({
               key: String(i),
-              cells: [x.name, (x.direction === 'UP' ? '上' : '下') + x.depth + ' 代', x.basePoints + ' 分'],
+              cells: [
+                <span>{x.name}{x.orderId && <small>{x.orderId}</small>}</span>,
+                (x.direction === 'UP' ? '上' : '下') + x.depth + ' 代',
+                x.basePoints + ' 分',
+              ],
             }))}
           />
           <Pager page={page} set={step} size={r.data?.length || 0} limit={50} />
@@ -396,6 +406,9 @@ function StatementForm({ kind, done }: { kind: Kind; done: () => void }) {
             {money('assessed', '考核业绩（元，留空按推荐实付净额）', false)}
             {money('basis', '核定计提基数（元）')}
           </div>
+          <p className="hint">
+            试算按当前业绩。零点发放前重新核对本期有效订单，留空的考核业绩按最终净额计算。
+          </p>
         </>
       ) : kind === 'store' ? (
         <>

@@ -110,6 +110,9 @@ class TradingStatements {
 
   record SaleBasis(String orderId, long netFen, long dueAt) {}
 
+  private record ManagementSchedule(
+      String id, LocalDate startDay, LocalDate endDay, Long assessedFen, long basisFen) {}
+
   record Assessment(
       long netFen,
       long assessedFen,
@@ -119,7 +122,10 @@ class TradingStatements {
       long amountFen,
       long points,
       long dueAt) {
-    @com.fasterxml.jackson.annotation.JsonProperty String proof(){return Auth.digest(toString());}
+    @com.fasterxml.jackson.annotation.JsonProperty
+    String proof() {
+      return Auth.digest(toString());
+    }
   }
 
   record StoreAmounts(
@@ -132,7 +138,10 @@ class TradingStatements {
       long partnerPoints,
       long allowancePoints,
       long dueAt) {
-    @com.fasterxml.jackson.annotation.JsonProperty String proof(){return Auth.digest(toString());}
+    @com.fasterxml.jackson.annotation.JsonProperty
+    String proof() {
+      return Auth.digest(toString());
+    }
   }
 
   private void period(LocalDate from, LocalDate end) {
@@ -182,6 +191,14 @@ class TradingStatements {
   }
 
   Assessment assess(ManagementForm f, List<SaleBasis> sources) {
+    long due =
+        Math.max(
+            BusinessDay.releaseFor(f.end(), clock),
+            sources.stream().mapToLong(SaleBasis::dueAt).max().orElse(0));
+    return assess(f, sources, due);
+  }
+
+  private Assessment assess(ManagementForm f, List<SaleBasis> sources, long due) {
     long net = sources.stream().mapToLong(SaleBasis::netFen).sum(),
         assessed = f.assessedFen() == null ? net : f.assessedFen();
     if (assessed > net) throw MallException.bad("核定考核业绩超过推荐订单净额");
@@ -194,10 +211,6 @@ class TradingStatements {
       rank = names[i];
       rate = rates[i];
     }
-    long due =
-        Math.max(
-            BusinessDay.releaseFor(f.end(), clock),
-            sources.stream().mapToLong(SaleBasis::dueAt).max().orElse(0));
     long amount = f.basisFen() * rate / 100;
     return new Assessment(
         net, assessed, f.basisFen(), rank, rate, amount, points(amount, due), due);
@@ -227,8 +240,11 @@ class TradingStatements {
             .single()
         > 0) throw MallException.bad("该会员所选期间已有管理津贴核算记录");
     var basis = sources(f);
+    if (alreadyPaidOutsideStatement(f.memberId(), f.start(), f.end()))
+      throw MallException.bad("该会员所选期间的推荐订单已有管理津贴发放记录，请核对原单");
     var a = assess(f, basis);
-    if(r.getParameter("quote")!=null&&!a.proof().equals(r.getParameter("quote")))throw MallException.bad("金额已更新，请重新计算后确认");
+    if (r.getParameter("quote") != null && !a.proof().equals(r.getParameter("quote")))
+      throw MallException.bad("金额已更新，请重新计算后确认");
     if (a.rate() == 0 || a.points() == 0) throw MallException.bad("未达到津贴档位或可入账积分不足一分");
     db.sql("INSERT INTO management_statement VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
         .params(
@@ -247,7 +263,39 @@ class TradingStatements {
             actor.name())
         .update();
     String key = "m:" + f.requestKey();
+    setManagementAssessment(f.requestKey(), f.assessedFen());
     income.queue(key, f.memberId(), "MANAGEMENT", a.points(), a.dueAt(), f.reason(), actor.name());
+    saveManagementSources(key, basis);
+  }
+
+  void setManagementAssessment(String id, Long assessedFen) {
+    db.sql(
+            "INSERT INTO management_assessment(statement_id,assessed_fen) VALUES(?,?)"
+                + " ON DUPLICATE KEY UPDATE assessed_fen=?")
+        .params(id, assessedFen, assessedFen)
+        .update();
+  }
+
+  private boolean alreadyPaidOutsideStatement(String memberId, LocalDate start, LocalDate end) {
+    return db.sql(
+            """
+            SELECT EXISTS(SELECT 1 FROM income_approval a JOIN income_basis b ON b.approval_id=a.id
+              JOIN mall_order o ON o.id=b.order_id
+              WHERE a.member_id=? AND a.kind='MANAGEMENT' AND a.posted=TRUE
+                AND o.paid_at>=? AND o.paid_at<?
+                AND NOT EXISTS(SELECT 1 FROM management_statement m WHERE a.id=CONCAT('m:',m.id))
+                AND NOT EXISTS(SELECT 1 FROM point_correction c
+                    WHERE c.member_id=a.member_id AND c.reference_id=CONCAT('a:',a.id) AND c.state='APPROVED'))
+            """)
+        .params(
+            memberId,
+            start.atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli(),
+            end.plusDays(1).atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli())
+        .query(Boolean.class)
+        .single();
+  }
+
+  private void saveManagementSources(String key, List<SaleBasis> basis) {
     batch.batchUpdate(
         "INSERT INTO income_basis VALUES(?,?,?)",
         basis,
@@ -259,12 +307,136 @@ class TradingStatements {
         });
   }
 
+  // A legacy manual approval may predate the management workspace, so check both entry points.
+  private boolean conflictsWithManagementPayment(String key, String memberId) {
+    var previousPayment =
+        db.sql(
+                """
+                SELECT EXISTS(SELECT 1 FROM income_basis src
+                  JOIN income_basis b ON b.order_id=src.order_id
+                  JOIN income_approval a ON a.id=b.approval_id
+                  WHERE src.approval_id=? AND a.id<>? AND a.member_id=? AND a.kind='MANAGEMENT' AND a.posted=TRUE
+                    AND NOT EXISTS(SELECT 1 FROM point_correction c
+                        WHERE c.member_id=a.member_id AND c.reference_id=CONCAT('a:',a.id) AND c.state='APPROVED'))
+                """)
+            .params(key, key, memberId)
+            .query(Boolean.class)
+            .single();
+    if (previousPayment) return true;
+    var paidDays =
+        db.sql(
+                "SELECT o.paid_at FROM income_basis b JOIN mall_order o ON o.id=b.order_id"
+                    + " WHERE b.approval_id=? AND o.paid_at IS NOT NULL")
+            .param(key)
+            .query(
+                (rs, n) ->
+                    Instant.ofEpochMilli(rs.getLong(1)).atZone(BusinessDay.ZONE).toLocalDate())
+            .set();
+    return db.sql(
+            """
+            SELECT m.start_day,m.end_day FROM management_statement m
+              JOIN income_approval a ON a.id=CONCAT('m:',m.id)
+              LEFT JOIN income_hold h ON h.approval_id=a.id
+              WHERE m.member_id=? AND (h.reason IS NULL OR h.reason NOT LIKE '已撤销%')
+            """)
+        .param(memberId)
+        .query(
+            (rs, n) -> {
+              var start = rs.getObject(1, LocalDate.class);
+              var end = rs.getObject(2, LocalDate.class);
+              return paidDays.stream().anyMatch(day -> !day.isBefore(start) && !day.isAfter(end));
+            })
+        .list()
+        .contains(true);
+  }
+
+  Long managementPoints(DailySettlement.Approved approval, long slot) {
+    String key = approval.id(), member = approval.memberId();
+    var schedule =
+        db.sql(
+                """
+                SELECT m.id,m.start_day,m.end_day,
+                  CASE WHEN c.statement_id IS NOT NULL THEN c.assessed_fen
+                    WHEN m.assessed_fen<>m.net_fen THEN m.assessed_fen ELSE NULL END assessed_fen,
+                  m.basis_fen
+                FROM management_statement m LEFT JOIN management_assessment c ON c.statement_id=m.id
+                WHERE m.id=? AND m.member_id=?
+                """)
+            .params(key.startsWith("m:") ? key.substring(2) : "", member)
+            .query(ManagementSchedule.class)
+            .optional();
+    if (schedule.isEmpty()) {
+      if (conflictsWithManagementPayment(key, member)) {
+        holdManagement(key, "管理津贴已在其他记录核定或发放，请核对原单");
+        return null;
+      }
+      return approval.points();
+    }
+    var m = schedule.get();
+    if (alreadyPaidOutsideStatement(member, m.startDay(), m.endDay())) {
+      holdManagement(key, "同期间管理津贴已通过历史登记发放，请核对原单");
+      return null;
+    }
+    var form =
+        new ManagementForm(
+            m.id(),
+            member,
+            m.startDay(),
+            m.endDay(),
+            m.assessedFen(),
+            m.basisFen(),
+            approval.reason());
+    var sources = sources(form);
+    long due = sources.stream().mapToLong(SaleBasis::dueAt).max().orElse(slot);
+    if (due > slot) {
+      db.sql("UPDATE income_approval SET due_at=? WHERE id=?").params(due, key).update();
+      return null;
+    }
+    long net = sources.stream().mapToLong(SaleBasis::netFen).sum();
+    if (m.assessedFen() != null && m.assessedFen() > net) {
+      holdManagement(key, "当前考核净额低于手工核定业绩，请重新核定");
+      return null;
+    }
+    var assessed = assess(form, sources, slot);
+    if (assessed.points() == 0) {
+      holdManagement(key, "退单期后未达到津贴档位或积分不足一分，请核对");
+      return null;
+    }
+    db.sql(
+            """
+            UPDATE management_statement SET net_fen=?,assessed_fen=?,rank_name=?,rate=?,amount_fen=?,points=?
+              WHERE id=?
+            """)
+        .params(
+            assessed.netFen(),
+            assessed.assessedFen(),
+            assessed.rankName(),
+            assessed.rate(),
+            assessed.amountFen(),
+            assessed.points(),
+            m.id())
+        .update();
+    db.sql("UPDATE income_approval SET points=? WHERE id=?")
+        .params(assessed.points(), key)
+        .update();
+    db.sql("DELETE FROM income_basis WHERE approval_id=?").param(key).update();
+    saveManagementSources(key, sources);
+    return assessed.points();
+  }
+
+  private void holdManagement(String key, String reason) {
+    db.sql("INSERT INTO income_hold VALUES(?,?)").params(key, reason).update();
+  }
+
   private StoreAmounts amounts(StoreForm f) {
     period(f.start(), f.end());
     long due = BusinessDay.releaseFor(f.end(), clock),
         companyCapital = f.capitalFen() * 51 / 100,
         net = f.revenueFen() - f.costFen();
-    long distributable=Math.max(0,net),company = distributable * 30 / 100, partner = distributable - company, allowance = f.basisFen() / 10;
+    long distributable = Math.max(0, net),
+        company = distributable * 30 / 100,
+        partner = distributable - company,
+        allowance = f.basisFen() / 10;
     return new StoreAmounts(
         companyCapital,
         f.capitalFen() - companyCapital,
@@ -298,7 +470,8 @@ class TradingStatements {
             .single()
         > 0) return;
     var a = amounts(f);
-    if(r.getParameter("quote")!=null&&!a.proof().equals(r.getParameter("quote")))throw MallException.bad("金额已更新，请重新计算后确认");
+    if (r.getParameter("quote") != null && !a.proof().equals(r.getParameter("quote")))
+      throw MallException.bad("金额已更新，请重新计算后确认");
     lockMember(f.partnerId());
     String recipient =
         f.allowanceMember() == null || f.allowanceMember().isBlank() ? null : f.allowanceMember();
@@ -408,11 +581,11 @@ class TradingStatements {
         db.sql(
                 "SELECT"
                     + " s.id,m.name,s.start_day,s.end_day,s.net_fen,s.assessed_fen,s.basis_fen,s.rank_name,s.rate,s.amount_fen,s.points,s.reason,CASE"
-                    + " WHEN h.reason LIKE '已撤销%' THEN 'VOID' WHEN h.approval_id IS NOT NULL THEN 'HOLD' WHEN a.posted THEN 'POSTED' ELSE"
-                    + " 'PENDING' END state FROM management_statement s JOIN mall_member m ON"
-                    + " m.id=s.member_id JOIN income_approval a ON a.id=CONCAT('m:',s.id) LEFT JOIN"
-                    + " income_hold h ON h.approval_id=a.id ORDER BY s.end_day DESC,s.id LIMIT 30"
-                    + " OFFSET ?")
+                    + " WHEN h.reason LIKE '已撤销%' THEN 'VOID' WHEN h.approval_id IS NOT NULL THEN"
+                    + " 'HOLD' WHEN a.posted THEN 'POSTED' ELSE 'PENDING' END state FROM"
+                    + " management_statement s JOIN mall_member m ON m.id=s.member_id JOIN"
+                    + " income_approval a ON a.id=CONCAT('m:',s.id) LEFT JOIN income_hold h ON"
+                    + " h.approval_id=a.id ORDER BY s.end_day DESC,s.id LIMIT 30 OFFSET ?")
             .param(offset)
             .query(Management.class)
             .list(),

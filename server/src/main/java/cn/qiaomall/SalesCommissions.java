@@ -77,9 +77,9 @@ class SalesCommissions {
             .param(slot)
             .query(Policy.class)
             .optional();
-    if (policy.isEmpty() || policy.get().mode().equals("CHECKED") || poolIncome.isEmpty())
-      return List.of();
+    if (policy.isEmpty() || poolIncome.isEmpty()) return List.of();
     var settings = policy.get();
+    boolean checkedMode = settings.mode().equals("CHECKED");
     var own = new HashMap<String, Integer>();
     for (var l : lots) own.merge(l.memberId(), l.priceFen(), Math::max);
     var direct = new HashMap<String, Performance>();
@@ -131,14 +131,16 @@ class SalesCommissions {
           entries.add(new Evidence(ancestor, descendant, "DOWN", depth, below));
       }
     }
-    // Preserve previously confirmed individual amounts when switching an existing trading day to
-    // automatic.
-    var checked =
-        db.sql("SELECT member_id FROM income_approval WHERE kind='SALES' AND due_at=?")
+    // A legacy manual payment may have posted while the pool budget was still unconfigured.
+    // An unpaid legacy approval is held separately and must not suppress the correct calculation.
+    var previouslyPaid =
+        db.sql(
+                "SELECT member_id FROM income_approval WHERE kind='SALES' AND due_at=? AND"
+                    + " posted=TRUE")
             .param(slot)
             .query(String.class)
             .set();
-    entries.removeIf(e -> checked.contains(e.memberId()));
+    entries.removeIf(e -> previouslyPaid.contains(e.memberId()));
     var sums = new TreeMap<String, Long>();
     for (var e : entries) sums.merge(e.memberId(), e.base(), Math::addExact);
     var awards = new ArrayList<Award>();
@@ -172,7 +174,8 @@ class SalesCommissions {
               amount,
               settings.mode())
           .update();
-      if (amount > 0) awards.add(new Award(member, amount, settings.mode().equals("SPLIT")));
+      if (amount > 0 && !checkedMode)
+        awards.add(new Award(member, amount, settings.mode().equals("SPLIT")));
     }
     batch.batchUpdate(
         "INSERT INTO sales_basis(due_at,member_id,source_id,direction,depth,base_points)"
@@ -190,6 +193,58 @@ class SalesCommissions {
     return awards;
   }
 
+  record SourceOrder(String id, String memberId, long basePoints, int netFen) {}
+
+  List<SourceOrder> checkApproval(IncomeDesk.Approval form, long tradingSlot) {
+    var result =
+        db.sql(
+                "SELECT base_points,carry_in FROM sales_result WHERE due_at=? AND member_id=? AND"
+                    + " mode='CHECKED'")
+            .params(tradingSlot, form.memberId())
+            .query(CheckedTotal.class)
+            .optional()
+            .orElseThrow(() -> MallException.bad("请先按手工核定口径完成该营业日结算，并确认会员有可核定的销售提成"));
+    var ids = new LinkedHashSet<>(form.orderIds());
+    if (ids.isEmpty()) throw MallException.bad("请填写提成来源会员的分红订单号");
+    var sources =
+        db.sql(
+                """
+                SELECT o.id,o.member_id,b.base_points,o.amount_fen-COALESCE(
+                  (SELECT SUM(r.amount_fen) FROM sale_refund r WHERE r.order_id=o.id AND r.completed_at IS NOT NULL),0) net_fen
+                FROM sales_basis b JOIN mall_order o ON o.member_id=b.source_id
+                WHERE b.due_at=:slot AND b.member_id=:member AND o.id IN (:ids)
+                  AND o.status IN ('PAID','SHIPPED','DONE') AND o.eligible_at<=:slot
+                  AND EXISTS (SELECT 1 FROM pool_allocation a WHERE a.due_at=b.due_at AND a.order_id=o.id)
+                """)
+            .param("slot", tradingSlot)
+            .param("member", form.memberId())
+            .param("ids", ids)
+            .query(SourceOrder.class)
+            .list();
+    if (sources.size() != ids.size()) throw MallException.bad("存在无有效上下级提成关系或未参与本期分红的来源订单");
+    var byMember = new HashMap<String, Long>();
+    sources.forEach(source -> byMember.put(source.memberId(), source.basePoints()));
+    long base = byMember.values().stream().mapToLong(Long::longValue).sum();
+    long limit = (base + (base == result.basePoints() ? result.carryIn() : 0)) / 10;
+    if (form.points() > limit) throw MallException.bad("核定积分超过所选来源可计提的 " + limit + " 分");
+    var existing =
+        db.sql(
+                "SELECT COALESCE(h.reason,'') FROM sales_checked_approval c LEFT JOIN income_hold h"
+                    + " ON h.approval_id=c.approval_id WHERE c.due_at=? AND c.member_id=?")
+            .params(tradingSlot, form.memberId())
+            .query(String.class)
+            .optional();
+    if (existing.isPresent()) {
+      if (!existing.get().startsWith("已撤销")) throw MallException.bad("该会员本营业日已有销售提成核定记录");
+      db.sql("DELETE FROM sales_checked_approval WHERE due_at=? AND member_id=?")
+          .params(tradingSlot, form.memberId())
+          .update();
+    }
+    return sources;
+  }
+
+  private record CheckedTotal(long basePoints, int carryIn) {}
+
   record Row(
       String memberId,
       String name,
@@ -200,7 +255,9 @@ class SalesCommissions {
       int carryIn,
       int carryOut,
       long awarded,
-      String mode) {}
+      String mode,
+      Long confirmedPoints,
+      boolean posted) {}
 
   @GetMapping
   List<Row> rows(
@@ -211,15 +268,19 @@ class SalesCommissions {
     long slot = businessDate.plusDays(2).atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli();
     return db.sql(
             "SELECT"
-                + " s.member_id,m.name,s.units,s.up_depth,s.down_depth,s.base_points,s.carry_in,s.carry_out,s.awarded,s.mode"
-                + " FROM sales_result s JOIN mall_member m ON m.id=s.member_id WHERE s.due_at=?"
-                + " ORDER BY s.awarded DESC,s.member_id LIMIT 30 OFFSET ?")
+                + " s.member_id,m.name,s.units,s.up_depth,s.down_depth,s.base_points,s.carry_in,s.carry_out,s.awarded,s.mode,"
+                + " CASE WHEN h.reason LIKE '已撤销%' THEN NULL ELSE a.points END confirmed_points,"
+                + " COALESCE(a.posted,FALSE) posted FROM sales_result s JOIN mall_member m ON"
+                + " m.id=s.member_id LEFT JOIN sales_checked_approval c ON c.member_id=s.member_id"
+                + " AND c.due_at=s.due_at LEFT JOIN income_approval a ON a.id=c.approval_id LEFT"
+                + " JOIN income_hold h ON h.approval_id=a.id WHERE s.due_at=? ORDER BY s.awarded"
+                + " DESC,s.member_id LIMIT 30 OFFSET ?")
         .params(slot, Math.clamp((long) page, 0, 100000) * 30)
         .query(Row.class)
         .list();
   }
 
-  record Source(String name, String direction, int depth, long basePoints) {}
+  record Source(String name, String direction, int depth, long basePoints, String orderId) {}
 
   @GetMapping("/{member}/sources")
   List<Source> sources(
@@ -230,7 +291,9 @@ class SalesCommissions {
     auth.finance(r);
     long slot = businessDate.plusDays(2).atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli();
     return db.sql(
-            "SELECT m.name,s.direction,s.depth,s.base_points FROM sales_basis s JOIN mall_member m"
+            "SELECT m.name,s.direction,s.depth,s.base_points, (SELECT MIN(a.order_id) FROM"
+                + " mall_order o JOIN pool_allocation a ON a.order_id=o.id AND a.due_at=s.due_at"
+                + " WHERE o.member_id=s.source_id) order_id FROM sales_basis s JOIN mall_member m"
                 + " ON m.id=s.source_id WHERE s.due_at=? AND s.member_id=? ORDER BY"
                 + " s.direction,s.depth,s.source_id LIMIT 50 OFFSET ?")
         .params(slot, member, Math.clamp((long) page, 0, 100000) * 50)

@@ -43,7 +43,7 @@ try {
             if(!$ready){throw '本机商城数据库尚未就绪'}
         }
     }
-    foreach($pair in @(@('MALL_ADMIN_PASSWORD','admin-password'),@('MALL_LOCAL_CLERK_PASSWORD','clerk-password'))){
+    foreach($pair in @(@('MALL_ADMIN_PASSWORD','admin-password'),@('MALL_LOCAL_CLERK_PASSWORD','clerk-password'),@('MALL_LOCAL_MERCHANT_PASSWORD','merchant-password'))){
         if(![Environment]::GetEnvironmentVariable($pair[0])){
             $file=Join-Path $localDir $pair[1]
             if(!(Test-Path -LiteralPath $file)){[IO.File]::WriteAllText($file,[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(16)))}

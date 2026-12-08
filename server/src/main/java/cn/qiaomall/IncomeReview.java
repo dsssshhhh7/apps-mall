@@ -41,6 +41,7 @@ class IncomeReview{
    if(form.cancel()){
      db.sql("UPDATE income_hold SET reason=? WHERE approval_id=?").params("已撤销 · "+form.reason(),id).update();
    }else{
+     if ("SALES".equals(entry.kind())) throw MallException.bad("请先撤销原记录，再按本营业日的提成和订单来源重新登记");
      List<TradingStatements.SaleBasis> valid;
      if(old.management()!=null){
        var m=old.management();long basis=form.basisFen()==null?m.basisFen():form.basisFen();
@@ -48,6 +49,7 @@ class IncomeReview{
        valid=trading.sources(f);var a=trading.assess(f,valid);amount=a.points();next=a.dueAt();
        if(amount<=0)throw MallException.bad("本次不达标，请选择撤销核定");
        db.sql("UPDATE management_statement SET net_fen=?,assessed_fen=?,basis_fen=?,rank_name=?,rate=?,amount_fen=?,points=?,reason=?,actor=? WHERE id=?").params(a.netFen(),a.assessedFen(),basis,a.rankName(),a.rate(),a.amountFen(),amount,form.reason(),actor.name(),f.requestKey()).update();
+        trading.setManagementAssessment(f.requestKey(), form.assessedFen());
      }else{
        if(form.points()==null||form.points()<1||form.points()>1000000)throw MallException.bad("请填写重新核定的可兑换积分");
        valid=old.orders().stream().filter(b->Set.of("PAID","SHIPPED","DONE").contains(b.status())&&b.netFen()>0).map(b->new TradingStatements.SaleBasis(b.orderId(),b.netFen(),b.dueAt())).toList();

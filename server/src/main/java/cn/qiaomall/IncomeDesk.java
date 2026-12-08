@@ -16,11 +16,13 @@ class IncomeDesk {
   final Auth auth;
   final JdbcClient db;
   final Clock clock;
+  final SalesCommissions commissions;
 
-  IncomeDesk(Auth auth, JdbcClient db, Clock clock) {
+  IncomeDesk(Auth auth, JdbcClient db, Clock clock, SalesCommissions commissions) {
     this.auth = auth;
     this.db = db;
     this.clock = clock;
+    this.commissions = commissions;
   }
 
   record Policy(
@@ -50,7 +52,19 @@ class IncomeDesk {
 
   record Rate(long effectiveAt, BigDecimal pointsPerYuan, String actor) {}
 
-  record Report(List<Day> days, List<Pending> approvals, List<Rate> rates) {}
+  record Report(List<Day> days, List<Pending> approvals, List<Rate> rates, Long firstUnconfiguredDue) {}
+
+  private Long firstUnconfiguredDue() {
+    return db.sql(
+            """
+            SELECT MIN(s.due_at) FROM settlement_source s
+              WHERE s.due_at < COALESCE((SELECT MIN(effective_at) FROM settlement_policy),9223372036854775807)
+                AND NOT EXISTS (SELECT 1 FROM settlement_day d WHERE d.due_at=s.due_at)
+            """)
+        .query(Long.class)
+        .optional()
+        .orElse(null);
+  }
 
   @GetMapping
   Report report(HttpServletRequest r) {
@@ -69,10 +83,12 @@ class IncomeDesk {
                 "SELECT effective_at,points_per_yuan,actor FROM settlement_policy ORDER BY"
                     + " effective_at DESC LIMIT 2")
             .query(Rate.class)
-            .list());
+            .list(),
+        firstUnconfiguredDue());
   }
 
   @PostMapping("/policy")
+  @Transactional
   public void policy(HttpServletRequest r, @Valid @RequestBody Policy f) {
     var actor = auth.finance(r);
     long effective = BusinessDay.settlementAt(clock.millis());
@@ -81,6 +97,19 @@ class IncomeDesk {
                 + " DUPLICATE KEY UPDATE points_per_yuan=?,actor=?")
         .params(effective, f.pointsPerYuan(), actor.name(), f.pointsPerYuan(), actor.name())
         .update();
+    Long first = firstUnconfiguredDue();
+    if (first == null) return;
+    long before = db.sql("SELECT MIN(effective_at) FROM settlement_policy").query(Long.class).single();
+    db.sql(
+            "INSERT INTO settlement_policy(effective_at,points_per_yuan,actor) VALUES(?,?,?)"
+                + " ON DUPLICATE KEY UPDATE effective_at=effective_at")
+        .params(first, f.pointsPerYuan(), actor.name())
+        .update();
+    db.sql(
+            "INSERT INTO settlement_backfill(first_due_at,before_due_at,release_at) VALUES(?,?,?)"
+                + " ON DUPLICATE KEY UPDATE first_due_at=first_due_at")
+        .params(first, before, BusinessDay.nextMidnight(clock.millis()))
+        .update();
   }
 
   @PostMapping("/approve")
@@ -88,22 +117,9 @@ class IncomeDesk {
   public void approve(HttpServletRequest r, @Valid @RequestBody Approval f) {
     var actor = auth.finance(r);
     if (!DailySettlement.BENEFITS.containsKey(f.kind())) throw MallException.bad("收益类型无效");
+    if ("MANAGEMENT".equals(f.kind())) throw MallException.bad("请到「管理津贴」核定，同一会员同一考核期间只发放一次");
     LocalDate today = clock.instant().atZone(BusinessDay.ZONE).toLocalDate();
     if (f.businessDate().isAfter(today)) throw MallException.bad("营业日尚未发生");
-    if ("SALES".equals(f.kind())
-        && !db.sql(
-                "SELECT mode FROM sales_policy WHERE effective_at<=? ORDER BY effective_at DESC"
-                    + " LIMIT 1")
-            .param(
-                f.businessDate()
-                    .plusDays(2)
-                    .atStartOfDay(BusinessDay.ZONE)
-                    .toInstant()
-                    .toEpochMilli())
-            .query(String.class)
-            .optional()
-            .orElse("CHECKED")
-            .equals("CHECKED")) throw MallException.bad("该营业日的销售提成由系统计算，可在销售提成明细核对");
     db.sql("SELECT id FROM mall_member WHERE id=? FOR UPDATE")
         .param(f.memberId())
         .query(String.class)
@@ -114,17 +130,30 @@ class IncomeDesk {
             .query(Integer.class)
             .single()
         > 0) return;
+    if ("SALES".equals(f.kind())) {
+      long tradingSlot =
+          f.businessDate().plusDays(2).atStartOfDay(BusinessDay.ZONE).toInstant().toEpochMilli();
+      var checked = commissions.checkApproval(f, tradingSlot);
+      long due = BusinessDay.releaseFor(f.businessDate(), clock);
+      queue(f.requestKey(), f.memberId(), f.kind(), f.points(), due, f.reason().strip(), actor.name());
+      db.sql("INSERT INTO sales_checked_approval(due_at,member_id,approval_id) VALUES(?,?,?)")
+          .params(tradingSlot, f.memberId(), f.requestKey())
+          .update();
+      checked.forEach(
+          order -> db.sql("INSERT INTO income_basis VALUES(?,?,?)")
+              .params(f.requestKey(), order.id(), order.netFen())
+              .update());
+      return;
+    }
     var sources = new LinkedHashMap<String, Integer>();
-    boolean management = "MANAGEMENT".equals(f.kind()), sales = "SALES".equals(f.kind());
-    if ((sales || management) && f.orderIds().isEmpty()) throw MallException.bad("请填写收益对应的销售订单号");
     long lastDue = 0;
     for (String id : new LinkedHashSet<>(f.orderIds())) {
       var basis =
           db.sql(
                   """
-                  SELECT o.member_id,o.status,o.eligible_at,r.referrer_id,
+                  SELECT o.status,o.eligible_at,
                    o.amount_fen-COALESCE((SELECT SUM(c.amount_fen) FROM sale_refund c WHERE c.order_id=o.id AND c.completed_at IS NOT NULL),0) net
-                  FROM mall_order o LEFT JOIN referred_order r ON r.order_id=o.id WHERE o.id=? AND o.kind='SALE' AND o.paid_at IS NOT NULL
+                  FROM mall_order o WHERE o.id=? AND o.kind='SALE' AND o.paid_at IS NOT NULL
                   """)
               .param(id)
               .query(Basis.class)
@@ -132,10 +161,6 @@ class IncomeDesk {
               .orElseThrow(() -> MallException.bad("找不到已付款的销售订单"));
       if (!Set.of("PAID", "SHIPPED", "DONE").contains(basis.status()))
         throw MallException.bad("关联订单已退单或正在退款");
-      if ((sales || management) && basis.memberId().equals(f.memberId()))
-        throw MallException.bad("自购订单只参与套餐分红");
-      if (management && !f.memberId().equals(basis.referrerId()))
-        throw MallException.bad("管理津贴须关联该会员推荐产生的销售");
       sources.put(id, basis.net());
       lastDue = Math.max(lastDue, basis.eligibleAt());
     }
@@ -158,5 +183,5 @@ class IncomeDesk {
         .update();
   }
 
-  record Basis(String memberId, String status, long eligibleAt, String referrerId, int net) {}
+  record Basis(String status, long eligibleAt, int net) {}
 }

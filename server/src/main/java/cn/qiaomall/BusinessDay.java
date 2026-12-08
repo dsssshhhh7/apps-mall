@@ -40,4 +40,8 @@ final class BusinessDay {
         .toInstant()
         .toEpochMilli();
   }
+
+  static long nextMidnight(long time) {
+    return midnight(time) + DAY;
+  }
 }

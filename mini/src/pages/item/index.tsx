@@ -114,9 +114,11 @@ export default function Product() {
             </Picker>
           )}
         </View>
-        <View className="small gap">
-          履约方　{i.method === 'SHIP' ? data.fulfiller : s?.name || '所选门店'}
-        </View>
+        {(i.method !== 'SHIP' || data.fulfiller) && (
+          <View className="small gap">
+            履约方　{i.method === 'SHIP' ? data.fulfiller : s?.name || '所选门店'}
+          </View>
+        )}
         {!!data.options.validDays && (
           <View className="small">凭证有效期　兑换后 {data.options.validDays} 天，到期未使用退分</View>
         )}

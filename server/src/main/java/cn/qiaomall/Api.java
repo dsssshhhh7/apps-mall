@@ -64,7 +64,7 @@ class Api {
             .param(id)
             .query(String.class)
             .optional()
-            .orElse("公司总部"));
+            .orElse(""));
   }
 
   record QuoteRequest(
@@ -77,7 +77,7 @@ class Api {
   Quote quote(@Valid @RequestBody QuoteRequest form) {
     var ids = new LinkedHashSet<>(form.ids());
     var items =
-        db.sql("SELECT * FROM mall_item WHERE id IN (:ids) AND listed=TRUE")
+        db.sql("SELECT i.* FROM mall_item i WHERE id IN (:ids) AND " + Catalog.PUBLIC_ITEM)
             .param("ids", ids)
             .query(Item.class)
             .list();
@@ -273,7 +273,8 @@ class Api {
       HttpServletRequest r, @PathVariable String id, @Valid @RequestBody Action f) {
     Identity u = auth.staff(r);
     switch (f.action()) {
-      case "ship" -> orders.ship(u, id, f.value(), f.merchantId());
+      case "ship" -> orders.ship(u, id, f.value());
+      case "assign-merchant" -> orders.assignMerchant(u, id, f.value(), f.merchantId());
       case "verify" -> orders.verify(u, id, f.value());
       case "refund" -> {
         if (!u.isAdmin()) throw MallException.denied();

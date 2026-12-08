@@ -54,6 +54,7 @@ class CommerceTest {
   @Autowired JdbcClient db;
   @Autowired MutableClock clock;
   private final Identity admin = new Identity("operator", "运营", "ADMIN", null);
+  private Identity sender;
   private Item milk, gift;
   private Identity user;
 
@@ -61,6 +62,14 @@ class CommerceTest {
   void scenario() {
     clock.time.set(Instant.parse("2026-12-07T07:00:00Z").toEpochMilli());
     user = auth.memberSession("test-" + Auth.id()).user();
+    sender =
+        new Identity(
+            db.sql("SELECT id FROM mall_staff WHERE login='demo-merchant'")
+                .query(String.class)
+                .single(),
+            "试用发货商家",
+            "MERCHANT",
+            null);
     orders.grant(user.id(), new PointGrant(3300, "期初余额", Auth.id()), admin);
     milk = catalog.items("SALE", true, "牦牛奶").getFirst();
     gift = catalog.items("GIFT", true, "双人品鉴").getFirst();
@@ -108,7 +117,7 @@ class CommerceTest {
     pay.start(user, before);
     String exact = orders.checkout(user, buy(Auth.id(), milk, 1, null));
     pay.start(user, exact);
-    orders.ship(admin, before, "快递 01");
+    orders.ship(sender, before, "快递 01");
     long deadline = orders.detail(user, before).order().refundUntil();
     clock.time.set(deadline - 1);
     assertThat(orders.requestRefund(user, before)).isFalse();
@@ -197,7 +206,7 @@ class CommerceTest {
   void returningShippedGoodsRequiresReviewAndDoesNotReplenishUntilReceived() {
     String id = orders.checkout(user, buy(Auth.id(), milk, 1, null));
     pay.start(user, id);
-    orders.ship(admin, id, "试用快递 001");
+    orders.ship(sender, id, "试用快递 001");
     assertThat(orders.requestRefund(user, id)).isFalse();
     pay.submitRefund(id);
     assertThat(catalog.item(milk.id(), false).stock()).isEqualTo(milk.stock() - 1);

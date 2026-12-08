@@ -50,6 +50,7 @@ class OperationsTest {
   @Autowired IncomeDesk desk;
   MockHttpServletRequest admin;
   Identity user;
+  Identity demoMerchant;
 
   static MockHttpServletRequest as(Session s) {
     var req = new MockHttpServletRequest();
@@ -62,10 +63,18 @@ class OperationsTest {
     clock.time.set(Instant.parse("2026-12-07T07:00:00Z").toEpochMilli());
     admin = as(auth.staffSession(new StaffLogin("admin", "test-operator-password")));
     user = auth.memberSession("ops-user").user();
+    demoMerchant = new Identity(db.sql("SELECT id FROM mall_staff WHERE login='demo-merchant'")
+        .query(String.class).single(), "试用发货商家", "MERCHANT", null);
   }
 
   Checkout buy(List<BuyLine> lines) {
     return new Checkout(Auth.id(), lines, null, "客户", "13800000000", "测试收货地址");
+  }
+
+  private void existingManagementApproval(String key, String member, long points, String orderId) {
+    var order = db.sql("SELECT * FROM mall_order WHERE id=?").param(orderId).query(OrderRow.class).single();
+    desk.queue(key, member, "MANAGEMENT", points, order.eligibleAt(), "历史核定", "财务");
+    db.sql("INSERT INTO income_basis VALUES(?,?,?)").params(key, orderId, order.amountFen()).update();
   }
 
   Map.Entry<String, MockHttpServletRequest> merchant(String name) {
@@ -113,7 +122,7 @@ class OperationsTest {
     var friend=auth.memberSession("recheck-friend");
     referrals.bind(as(friend),new Referrals.Link(user.id()));var milk=catalog.items("SALE",true,"牦牛奶").getFirst();
     String id=orders.checkout(friend.user(),buy(List.of(new BuyLine(milk.id(),2,99800,0))));pay.start(friend.user(),id);
-    var day=LocalDate.of(2026,12,7);desk.approve(admin,new IncomeDesk.Approval("hold-partial",user.id(),"MANAGEMENT",18,day,"核定两份推荐",List.of(id)));
+    existingManagementApproval("hold-partial", user.id(), 18, id);
     orders.requestRefund(friend.user(),id,new RefundForm("half",List.of(new RefundLine(milk.id(),1))));pay.submitRefund(id);
     long slot=orders.detail(friend.user(),id).order().eligibleAt();clock.time.set(slot);settlement.postDue();
     assertThat(orders.wallet(user.id()).balance()).isZero();
@@ -158,7 +167,7 @@ class OperationsTest {
                 0,
                 List.of(),
                 null,
-                null));
+                demoMerchant.id()));
     String first =
         orders.checkout(
             user,
@@ -219,7 +228,7 @@ class OperationsTest {
                 0,
                 List.of(),
                 null,
-                null));
+                demoMerchant.id()));
     String referred =
         orders.checkout(friend.user(), buy(List.of(new BuyLine(item, 1, 10000000, 0))));
     pay.start(friend.user(), referred);
@@ -371,7 +380,7 @@ class OperationsTest {
     var milk = catalog.items("SALE", true, "牦牛奶").getFirst();
     String id = orders.checkout(user, buy(List.of(new BuyLine(milk.id(), 2, 99800, 0))));
     pay.start(user, id);
-    orders.ship(auth.user(admin), id, "物流");
+    orders.ship(demoMerchant, id, "物流");
     orders.requestRefund(user, id);
     pay.submitRefund(id);
     assertThat(stock.list(admin, id).lines().getFirst().units()).isEqualTo(2);
@@ -541,28 +550,10 @@ class OperationsTest {
     pay.start(other, two);
     String refund = orders.checkout(user, buy(List.of(new BuyLine(milk.id(), 1, 99800, 0))));
     pay.start(user, refund);
-    desk.approve(
-        admin,
-        new IncomeDesk.Approval(
-            "management-held",
-            other.id(),
-            "MANAGEMENT",
-            12,
-            LocalDate.of(2026, 12, 7),
-            "待发订单依据",
-            List.of(refund)));
-    orders.ship(auth.user(admin), refund, "测试 001");
+    existingManagementApproval("management-held", other.id(), 12, refund);
+    orders.ship(demoMerchant, refund, "测试 001");
     orders.requestRefund(user, refund);
-    desk.approve(
-        admin,
-        new IncomeDesk.Approval(
-            "management-1",
-            other.id(),
-            "MANAGEMENT",
-            18,
-            LocalDate.of(2026, 12, 7),
-            "已核对的推荐销售",
-            List.of(one)));
+    existingManagementApproval("management-1", other.id(), 18, one);
     long due = orders.detail(user, one).order().eligibleAt();
     clock.time.set(due - 1);
     settlement.postDue();

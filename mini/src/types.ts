@@ -85,6 +85,7 @@ export interface OrderDetail {
   refunds: { id: string; amountFen: number; requestedAt: number; completedAt: number | null }[]
   returned: { itemId: string; quantity: number }[]
   parcels: { merchantId: string; merchantName: string; tracking: string; shippedAt: number | null }[]
+  unassignedItemIds: string[]
   events: { status: string; actor: string; occurredAt: number }[]
 }
 export interface Summary {
@@ -120,6 +121,7 @@ export const labels: Record<string, string> = {
   PAID: '待发货',
   SHIPPED: '待收货',
   PARCEL_SHIPPED: '部分包裹已发货',
+  MERCHANT_ASSIGNED: '已分派发货商家',
   PARTIAL_REFUND: '部分退款完成',
   WAIT_VERIFY: '待核销',
   DONE: '已完成',

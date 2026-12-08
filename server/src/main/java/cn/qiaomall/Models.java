@@ -193,7 +193,12 @@ final class Models {
       List<Parcel> parcels,
       List<RefundRecord> refunds,
       List<RefundLine> returned,
-      Long voucherExpiresAt,List<Kit> kits,long serverTime,Store pickupStore) {}
+      Long voucherExpiresAt,
+      List<Kit> kits,
+      long serverTime,
+      Store pickupStore,
+      List<String> unassignedItemIds) {}
+
   record Kit(String itemId,String contents){}
 
   record Entry(

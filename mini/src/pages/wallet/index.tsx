@@ -17,14 +17,22 @@ export default function WalletPage() {
       <View className="block">
         <Text className="itemname">有效套餐累计上限</Text>
         <View className="points gap">{data.capPoints.toLocaleString()} 积分</View>
-        <View className="pointsbar"><View className="pointsbarFill" style={{width:(data.capPoints?Math.min(100,data.totals.distributed*100/data.capPoints):0)+'%'}}/></View>
+        <View className="pointsbar">
+          <View
+            className="pointsbarFill"
+            style={{
+              width:
+                (data.capPoints ? Math.min(100, (data.totals.distributed * 100) / data.capPoints) : 0) + '%',
+            }}
+          />
+        </View>
         <View className="gap">
           累计已分 {data.totals.distributed.toLocaleString()} 分　剩余{' '}
           {Math.max(0, data.capPoints - data.totals.distributed).toLocaleString()} 分
         </View>
         <Text className="small">
-          每笔付款可在 24 小时内退单。当天营业额在退单期结束后的 24:00 统一分红。998 元档每份上限 4,990
-          积分，分满停止，复购新增额度。可用积分以实际入账为准。
+          每笔付款可在 24 小时内退单。当天营业额在退单期结束后的 24:00 统一分红。
+          上限按下单时的套餐规则计算。分满后停止套餐分红和销售提成，复购的套餐生效后恢复。
         </Text>
       </View>
       <View className="section">分红与收益</View>

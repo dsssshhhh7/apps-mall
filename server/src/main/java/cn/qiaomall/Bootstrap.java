@@ -93,8 +93,23 @@ class Bootstrap implements ApplicationRunner {
           .params(Auth.id(), auth.hashPassword(password))
           .update();
     }
-    if (!env.matchesProfiles("local")
-        || db.sql("SELECT COUNT(*) FROM home_content").query(Integer.class).single() > 0) return;
+    if (!env.matchesProfiles("local")) return;
+    String demoMerchant = demoMerchant();
+    if (db.sql("SELECT COUNT(*) FROM home_content").query(Integer.class).single() > 0) {
+      db.sql(
+              """
+              INSERT INTO item_merchant(item_id,merchant_id)
+              SELECT i.id,? FROM mall_item i LEFT JOIN item_merchant m ON m.item_id=i.id
+               WHERE m.item_id IS NULL AND i.method='SHIP'
+                 AND ((i.kind='SALE' AND i.name='牦牛奶' AND i.spec='试用组合'
+                       AND i.description='试用商品，配图仅供界面验证。' AND i.image='/media/p0.webp')
+                   OR (i.kind='GIFT' AND i.name='随行保温杯' AND i.spec='单只装'
+                       AND i.description='兑换后快递到家。' AND i.image='/media/p6.webp'))
+              """)
+          .param(demoMerchant)
+          .update();
+      return;
+    }
     String lake =
         catalog.saveStore(
             null,
@@ -148,7 +163,7 @@ class Bootstrap implements ApplicationRunner {
                   i == 0 ? 998 : 0,
                   List.of(),
                   null,
-                  null)));
+                  i == 0 ? demoMerchant : null)));
     catalog.saveItem(
         null,
         new ItemForm(
@@ -165,7 +180,7 @@ class Bootstrap implements ApplicationRunner {
             0,
             List.of(),
             null,
-            null));
+            demoMerchant));
     catalog.saveItem(
         null,
         new ItemForm(
@@ -216,5 +231,26 @@ class Bootstrap implements ApplicationRunner {
       db.sql("INSERT INTO mall_staff VALUES(?,'clerk',?,'湖滨店员',?)")
           .params(Auth.id(), auth.hashPassword(clerk), lake)
           .update();
+  }
+
+  private String demoMerchant() {
+    var existing =
+        db.sql(
+                "SELECT s.id FROM mall_staff s JOIN mall_merchant m ON m.id=s.id"
+                    + " WHERE s.login='demo-merchant'")
+            .query(String.class)
+            .optional();
+    if (existing.isPresent()) return existing.get();
+    String password = env.getProperty("MALL_LOCAL_MERCHANT_PASSWORD", "");
+    if (password.isBlank()) password = Auth.id();
+    if (password.length() < 10) throw new IllegalArgumentException("试用商家密码至少 10 位");
+    String id = Auth.id();
+    db.sql(
+            "INSERT INTO mall_staff(id,login,password_hash,name)"
+                + " VALUES(?,'demo-merchant',?,'试用发货商家')")
+        .params(id, auth.hashPassword(password))
+        .update();
+    db.sql("INSERT INTO mall_merchant(id) VALUES(?)").param(id).update();
+    return id;
   }
 }

@@ -18,14 +18,17 @@ class DailySettlement {
   final TransactionTemplate tx;
 
   final SalesCommissions commissions;
+  final TradingStatements statements;
 
   DailySettlement(
       JdbcClient db,
       Orders orders,
       Clock clock,
       TransactionTemplate tx,
-      SalesCommissions commissions) {
+      SalesCommissions commissions,
+      TradingStatements statements) {
     this.commissions = commissions;
+    this.statements = statements;
     this.db = db;
     this.orders = orders;
     this.clock = clock;
@@ -67,10 +70,12 @@ class DailySettlement {
                 SELECT DISTINCT s.due_at FROM settlement_source s
                  WHERE s.due_at<=? AND NOT EXISTS(SELECT 1 FROM settlement_day d WHERE d.due_at=s.due_at)
                    AND EXISTS(SELECT 1 FROM settlement_policy r WHERE r.effective_at<=s.due_at)
+                   AND NOT EXISTS(SELECT 1 FROM settlement_backfill b
+                     WHERE s.due_at>=b.first_due_at AND s.due_at<b.before_due_at AND b.release_at>?)
                 UNION SELECT a.due_at FROM income_approval a WHERE a.due_at<=? AND a.posted=FALSE AND NOT EXISTS (SELECT 1 FROM income_hold h WHERE h.approval_id=a.id)
                 ORDER BY due_at
                 """)
-            .params(cutoff, cutoff)
+            .params(cutoff, cutoff, cutoff)
             .query(Long.class)
             .list();
     for (long slot : due) tx.executeWithoutResult(t -> post(slot));
@@ -85,6 +90,13 @@ class DailySettlement {
             .query(BigDecimal.class)
             .optional();
     if (ratio.isPresent()
+        && db.sql(
+                "SELECT COUNT(*) FROM settlement_backfill WHERE first_due_at<=?"
+                    + " AND before_due_at>? AND release_at>?")
+            .params(slot, slot, BusinessDay.midnight(clock.millis()))
+            .query(Integer.class)
+            .single()
+            == 0
         && db.sql("SELECT COUNT(*) FROM settlement_source WHERE due_at=?")
                 .param(slot)
                 .query(Long.class)
@@ -137,6 +149,20 @@ class DailySettlement {
             .query(Approved.class)
             .list();
     for (var a : approved) {
+      Long points =
+          "MANAGEMENT".equals(a.kind()) ? statements.managementPoints(a, slot) : Long.valueOf(a.points());
+      if (points == null) continue;
+      if ("SALES".equals(a.kind())
+          && db.sql("SELECT COUNT(*) FROM sales_checked_approval WHERE approval_id=?")
+                  .param(a.id())
+                  .query(Long.class)
+                  .single()
+              == 0) {
+        db.sql("INSERT INTO income_hold VALUES(?,'旧销售提成缺少当日分红和代数依据，请撤销后重新核定')")
+            .param(a.id())
+            .update();
+        continue;
+      }
       long changed =
           db.sql(
                   """
@@ -154,7 +180,7 @@ class DailySettlement {
       credit(
           a.memberId(),
           a.kind(),
-          a.points(),
+          points,
           BENEFITS.get(a.kind()) + " · " + a.reason(),
           slot,
           "a:" + a.id(),

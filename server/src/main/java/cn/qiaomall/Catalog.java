@@ -10,6 +10,12 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 class Catalog {
+  static final String PUBLIC_ITEM =
+      """
+      i.listed=TRUE AND (i.method<>'SHIP' OR (i.kind='SALE' AND i.price_fen=0)
+      OR EXISTS (SELECT 1 FROM item_merchant seller WHERE seller.item_id=i.id))
+      """;
+
   final JdbcClient db;
   private final Clock clock;
 
@@ -20,7 +26,9 @@ class Catalog {
 
   List<Item> items(String kind, boolean publicOnly, String keyword) {
     return db.sql(
-            "SELECT * FROM mall_item WHERE kind=? AND (?=FALSE OR listed=TRUE) AND name LIKE ?"
+            "SELECT i.* FROM mall_item i WHERE kind=? AND (?=FALSE OR ("
+                + PUBLIC_ITEM
+                + ")) AND name LIKE ?"
                 + " ORDER BY created_at DESC,id")
         .params(kind, publicOnly, "%" + keyword + "%")
         .query(Item.class)
@@ -35,9 +43,12 @@ class Catalog {
                CASE WHEN COALESCE(v.style_code,'')='' THEN CONCAT('i:',i.id) ELSE CONCAT('g:',v.style_code) END
                ORDER BY CASE WHEN i.stock>0 THEN 0 ELSE 1 END,i.price_fen,i.points,i.created_at DESC,i.id) display_rank
                FROM mall_item i LEFT JOIN item_options v ON v.item_id=i.id LEFT JOIN item_merchant m ON m.item_id=i.id
-               WHERE i.kind=? AND i.listed=TRUE AND i.name LIKE ?
-             ) r WHERE r.display_rank=1 ORDER BY r.created_at DESC,r.id
-            """)
+               WHERE i.kind=? AND i.name LIKE ? AND
+            """
+                + PUBLIC_ITEM
+                + """
+                 ) r WHERE r.display_rank=1 ORDER BY r.created_at DESC,r.id
+                """)
         .params(kind, "%" + q + "%")
         .query(Item.class)
         .list();
@@ -59,7 +70,9 @@ class Catalog {
     return db.sql(
             "SELECT i.id,i.spec FROM item_options v JOIN mall_item i ON i.id=v.item_id LEFT JOIN"
                 + " item_merchant m ON m.item_id=i.id WHERE v.style_code=? AND i.kind=? AND"
-                + " i.method=? AND i.listed=TRUE AND COALESCE(m.merchant_id,'HQ')=COALESCE((SELECT"
+                + " i.method=? AND ("
+                + PUBLIC_ITEM
+                + ") AND COALESCE(m.merchant_id,'HQ')=COALESCE((SELECT"
                 + " merchant_id FROM item_merchant WHERE item_id=?),'HQ') ORDER BY"
                 + " i.price_fen,i.points,i.spec,i.id")
         .params(options.styleCode(), item.kind(), item.method(), item.id())
@@ -68,7 +81,7 @@ class Catalog {
   }
 
   Item item(String id, boolean publicOnly) {
-    return db.sql("SELECT * FROM mall_item WHERE id=? AND (?=FALSE OR listed=TRUE)")
+    return db.sql("SELECT i.* FROM mall_item i WHERE id=? AND (?=FALSE OR (" + PUBLIC_ITEM + "))")
         .params(id, publicOnly)
         .query(Item.class)
         .optional()
@@ -129,19 +142,26 @@ class Catalog {
     if (f.tierYuan() != 0
         && (!tiers().containsKey(f.tierYuan()) || f.priceFen() != f.tierYuan() * 100))
       throw MallException.bad("套餐档位与售价不匹配");
-    if (f.merchantId() != null
-        && (!f.method().equals("SHIP")
-            || db.sql("SELECT COUNT(*) FROM mall_merchant WHERE id=?")
-                    .param(f.merchantId())
-                    .query(Integer.class)
-                    .single()
-                == 0)) throw MallException.bad("请选择有效的快递发货商家");
+    if (f.listed()
+        && "SHIP".equals(f.method())
+        && (f.priceFen() > 0 || f.points() > 0)
+        && f.merchantId() == null) throw MallException.bad("可下单的快递商品上架前须选择发货商家");
+    if (f.merchantId() != null && (!f.method().equals("SHIP") || !merchantExists(f.merchantId())))
+      throw MallException.bad("请选择有效的快递发货商家");
     Media.check(f.image(), false);
     if (f.options() != null) {
       Media.check(f.options().certificateImage(), false);
       if (f.options().validDays() > 0 && "SHIP".equals(f.method()))
         throw MallException.bad("到店凭证有效天数只适用于自提和体验");
     }
+  }
+
+  boolean merchantExists(String merchantId) {
+    return db.sql("SELECT id FROM mall_merchant WHERE id=?")
+        .param(merchantId)
+        .query(String.class)
+        .optional()
+        .isPresent();
   }
 
   String writeItem(String id, ItemForm f) {
@@ -266,7 +286,7 @@ class Catalog {
     if (publicOnly
         && (!b.enabled()
             || b.itemId() == null
-            || db.sql("SELECT COUNT(*) FROM mall_item WHERE id=? AND listed=TRUE")
+            || db.sql("SELECT COUNT(*) FROM mall_item i WHERE id=? AND " + PUBLIC_ITEM)
                     .param(b.itemId())
                     .query(Integer.class)
                     .single()
@@ -274,7 +294,9 @@ class Catalog {
     var items =
         db.sql(
                 "SELECT i.* FROM featured_item f JOIN mall_item i ON i.id=f.item_id WHERE (?=FALSE"
-                    + " OR i.listed=TRUE) ORDER BY f.sort_order")
+                    + " OR ("
+                    + PUBLIC_ITEM
+                    + ")) ORDER BY f.sort_order")
             .param(publicOnly)
             .query(Item.class)
             .list();

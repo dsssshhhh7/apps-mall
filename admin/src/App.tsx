@@ -211,6 +211,7 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
           )}
           <select value={status} onChange={(e) => changeStatus(e.target.value)}>
             <option value="">全部状态</option>
+            {!verify && <option value="UNASSIGNED">待分派商家</option>}
             {(verify ? ['WAIT_VERIFY', 'DONE', 'CANCELED'] : statusKeys).map((k) => (
               <option value={k} key={k}>
                 {labels[k]}
@@ -252,7 +253,9 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
               pg={pg}
               set={setPg}
               more={
-                counts.data ? (pg + 1) * 8 < (counts.data[status || 'ALL'] || 0) : result.data.length === 8
+                counts.data && status !== 'UNASSIGNED'
+                  ? (pg + 1) * 8 < (counts.data[status || 'ALL'] || 0)
+                  : result.data.length === 8
               }
             />
           </>
@@ -473,17 +476,15 @@ function HomeForm({ initial, products, done }: { initial: Home; products: Item[]
 interface Rule {
   tierYuan: number
   multiple: number
-  draftMultiple: number
-  share: number
-  poolLevel: number
-  draft: boolean
+  poolLevel: number | null
+  draft: { multiple: number; poolLevel: number | null } | null
 }
 function Rules({ rev, done }: { rev: number } & Done) {
   const r = useData<Rule[]>('/admin/rules', rev),
     versions = useData<
       { tierYuan: number; multiple: number; poolLevel: number; effectiveAt: number; actor: string }[]
     >('/admin/rules/versions', rev),
-    [editing, set] = useState<Rule | null>(null),
+    [editing, set] = useState<{ tierYuan: number; multiple: number; poolLevel: number } | null>(null),
     [publishing, publish] = useState<Rule | null>(null),
     a = useSave(() => {
       set(null)
@@ -495,29 +496,33 @@ function Rules({ rev, done }: { rev: number } & Done) {
         title="规则草案"
         button="新增套餐草案"
         onClick={() =>
-          set({ tierYuan: 0, multiple: 0, draftMultiple: 3, share: 40, poolLevel: 1, draft: true })
+          set({ tierYuan: 0, multiple: 3, poolLevel: 1 })
         }
       />
       <div className="surface inset">
         <h2>套餐与分红池</h2>
         <p>
-          每笔付款保留 24 小时退单期。同一营业日的有效订单在退单期结束后的 24:00 统一发放分红与收益。998
-          元档一份上限 4,990 分，两份 9,980 分，分满停止，复购追加额度。
+          每笔付款保留 24 小时退单期。同一营业日的有效订单在退单期结束后的 24:00 统一发放分红与收益。
+          套餐分满后停止套餐分红和销售提成，复购的套餐生效后恢复。
         </p>
         <Message error={r.error} loaded={!!r.data} />
         {r.data && (
           <Table
-            heads={['套餐', '生效倍数', '单份上限（积分）', '最高参与池', '倍数草案', '操作']}
+            heads={['套餐', '现行倍数', '单份上限（积分）', '现行最高参与池', '待发布草案', '操作']}
             rows={r.data.map((x) => ({
               key: String(x.tierYuan),
               cells: [
                 x.tierYuan + ' 元',
                 x.multiple || '待启用',
                 x.multiple ? x.tierYuan * x.multiple : '—',
-                '第 ' + x.poolLevel + ' 池',
-                x.draftMultiple,
+                x.poolLevel ? '第 ' + x.poolLevel + ' 池' : '—',
+                x.draft ? x.draft.multiple + ' 倍 · 第 ' + (x.draft.poolLevel ?? x.poolLevel) + ' 池' : '—',
                 <div className="actions">
-                  {act('编辑草案', () => set({ ...x }))}
+                  {act('编辑草案', () => set({
+                    tierYuan: x.tierYuan,
+                    multiple: x.draft?.multiple ?? x.multiple,
+                    poolLevel: x.draft?.poolLevel ?? x.poolLevel ?? 1,
+                  }))}
                   {x.draft && act('审核启用', () => publish(x))}
                 </div>,
               ],
@@ -531,7 +536,7 @@ function Rules({ rev, done }: { rev: number } & Done) {
               e.preventDefault()
               a.save(() =>
                 api('/admin/rules/' + editing.tierYuan, {
-                  multiple: editing.draftMultiple,
+                  multiple: editing.multiple,
                   poolLevel: editing.poolLevel,
                 }),
               )
@@ -569,8 +574,8 @@ function Rules({ rev, done }: { rev: number } & Done) {
                 required
                 min="1"
                 max="100"
-                value={editing.draftMultiple}
-                onChange={(e) => set({ ...editing, draftMultiple: Number(e.target.value) })}
+                value={editing.multiple}
+                onChange={(e) => set({ ...editing, multiple: Number(e.target.value) })}
               />
             </label>
             <button className="primary" disabled={a.busy}>
@@ -853,6 +858,7 @@ export default function App() {
           user={s.user}
           close={() => setEditor(null)}
           done={done}
+          changed={() => setRev((revision) => revision + 1)}
         />
       )}
     </main>

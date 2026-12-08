@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import {
   api,
   useData,
@@ -186,9 +186,13 @@ function ProductForm({
         </>
       )}
       {f.method === 'SHIP' && (
-        <Field label="发货方">
-          <select value={f.merchantId} onChange={(e) => update('merchantId', e.target.value)}>
-            <option value="">总部发货</option>
+        <Field label="发货商家">
+          <select
+            required={f.listed && (f.kind === 'GIFT' || Number(price) > 0)}
+            value={f.merchantId}
+            onChange={(e) => update('merchantId', e.target.value)}
+          >
+            <option value="">请选择发货商家</option>
             {merchants.data?.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -196,6 +200,9 @@ function ProductForm({
             ))}
           </select>
         </Field>
+      )}
+      {f.method === 'SHIP' && merchants.data?.length === 0 && (
+        <small>可下单的快递商品上架前，请在「发货商家」新建商家账号。</small>
       )}
       <Message error={merchants.error || tiers.error} />
       {f.method !== 'SHIP' && (
@@ -355,19 +362,73 @@ export function ClerkEditor({ done }: Done) {
     </form>
   )
 }
-export function OrderEditor({ id, user, done, code }: { id: string; user: Identity; code?: string } & Done) {
-  const result = useData<OrderDetail>('/admin/orders/' + id),
+function AssignMerchant({ id, lines, done }: { id: string; lines: OrderDetail['lines'] } & Done) {
+  const merchants = useData<{ id: string; name: string }[]>('/admin/merchants')
+  const a = useSave(done)
+  return (
+    <form
+      className="section"
+      onSubmit={(e) => {
+        e.preventDefault()
+        const form = new FormData(e.currentTarget)
+        a.save(() =>
+          api('/admin/orders/' + id + '/actions', {
+            action: 'assign-merchant',
+            value: form.get('itemId'),
+            merchantId: form.get('merchantId'),
+          }),
+        )
+      }}
+    >
+      <h3>分派历史待发商品</h3>
+      <Field label="待分派商品">
+        <select required name="itemId">
+          {lines.map((line) => (
+            <option key={line.itemId} value={line.itemId}>
+              {line.name} · {line.spec}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Field label="发货商家">
+        <select required name="merchantId" defaultValue="">
+          <option value="">请选择发货商家</option>
+          {merchants.data?.map((merchant) => (
+            <option key={merchant.id} value={merchant.id}>
+              {merchant.name}
+            </option>
+          ))}
+        </select>
+      </Field>
+      <Message error={merchants.error} loaded={!!merchants.data} />
+      {merchants.data?.length ? (
+        <Save error={a.error} busy={a.busy} label="分派给商家" />
+      ) : merchants.data ? (
+        <small>请先在「发货商家」新建商家账号。</small>
+      ) : null}
+    </form>
+  )
+}
+
+export function OrderEditor({
+  id,
+  user,
+  done,
+  changed,
+  code,
+}: { id: string; user: Identity; code?: string; changed: () => void } & Done) {
+  const [revision, reload] = useState(0),
+    result = useData<OrderDetail>('/admin/orders/' + id, revision),
     a = useSave(done)
   if (!result.data) return <Message error={result.error} loaded={false} />
   const { order: o, lines, events } = result.data,
+    unassigned = lines.filter((line) => result.data?.unassignedItemIds?.includes(line.itemId)),
     action =
       user.role === 'CLERK' && o.status === 'WAIT_VERIFY'
         ? 'verify'
-        : user.role === 'ADMIN' && o.status === 'PAID'
-          ? 'ship'
-          : user.role === 'ADMIN' && ['REFUND_REQUESTED', 'REFUNDING'].includes(o.status)
-            ? 'refund'
-            : ''
+        : user.role === 'ADMIN' && ['REFUND_REQUESTED', 'REFUNDING'].includes(o.status)
+          ? 'refund'
+          : ''
   return (
     <>
       <div className="split">
@@ -399,13 +460,13 @@ export function OrderEditor({ id, user, done, code }: { id: string; user: Identi
             <dd>{o.address}</dd>
           </>
         )}
-        {result.data.parcels?.length > 1 &&
-          result.data.parcels.map((p) => (
-            <div key={p.merchantId}>
-              {p.merchantName}　{p.tracking || '待发货'}
-            </div>
-          ))}
-        {o.tracking && (
+        {result.data.parcels?.map((p) => (
+          <Fragment key={p.merchantId}>
+            <dt>{p.merchantName}</dt>
+            <dd>{p.tracking || (p.merchantId === 'HQ' ? '待分派' : '待发货')}</dd>
+          </Fragment>
+        ))}
+        {!result.data.parcels?.length && o.tracking && (
           <>
             <dt>物流</dt>
             <dd>{o.tracking}</dd>
@@ -420,6 +481,16 @@ export function OrderEditor({ id, user, done, code }: { id: string; user: Identi
           </>
         )}
       </dl>
+      {unassigned.length > 0 && (
+        <AssignMerchant
+          id={id}
+          lines={unassigned}
+          done={() => {
+            changed()
+            reload((value) => value + 1)
+          }}
+        />
+      )}
       {!!result.data.refunds?.length && (
         <>
           <h3>退单明细</h3>
@@ -446,32 +517,15 @@ export function OrderEditor({ id, user, done, code }: { id: string; user: Identi
           onSubmit={(e) => {
             e.preventDefault()
             const value = new FormData(e.currentTarget).get('value')
-            const merchantId = new FormData(e.currentTarget).get('merchantId') || null
-            a.save(() => api('/admin/orders/' + id + '/actions', { action, value, merchantId }))
+            a.save(() => api('/admin/orders/' + id + '/actions', { action, value }))
           }}
         >
-          {action === 'ship' && result.data?.parcels && result.data.parcels.length > 1 && (
-            <Field label="待发包裹">
-              <select required name="merchantId">
-                {result.data.parcels
-                  .filter((p) => !p.shippedAt)
-                  .map((p) => (
-                    <option key={p.merchantId} value={p.merchantId}>
-                      {p.merchantName}
-                    </option>
-                  ))}
-              </select>
+          {action === 'verify' && (
+            <Field label="会员出示的核销码">
+              <input required name="value" maxLength={120} defaultValue={code} />
             </Field>
           )}
-          {action !== 'refund' && (
-            <Field label={action === 'verify' ? '会员出示的核销码' : '快递公司和运单号'}>
-              <input required name="value" maxLength={120} defaultValue={action === 'verify' ? code : ''} />
-            </Field>
-          )}
-          <Save
-            {...a}
-            label={action === 'ship' ? '确认发货' : action === 'verify' ? '确认核销' : '处理本次退款'}
-          />
+          <Save {...a} label={action === 'verify' ? '确认核销' : '处理本次退款'} />
         </form>
       )}
     </>
@@ -490,6 +544,26 @@ export function WalletEditor({
   const [requestKey] = useState(() => crypto.randomUUID())
   if (!result.data) return <Message error={result.error} loaded={false} />
   const w = result.data
+  const correctable = [
+    ...w.entries
+      .filter(
+        (e) =>
+          e.referenceId.startsWith('grant:') ||
+          e.referenceId.startsWith('opening:') ||
+          e.referenceId === 'local-opening',
+      )
+      .map((e) => ({ ref: e.referenceId, points: e.changePoints, reason: e.reason, at: e.createdAt })),
+    ...w.incomes
+      .filter(
+        (e) =>
+          (e.kind === 'MANAGEMENT' || e.kind === 'SALES') &&
+          e.gross === e.redeemable &&
+          e.gross > 0 &&
+          e.channelTenths === 0 &&
+          e.reservedTenths === 0,
+      )
+      .map((e) => ({ ref: e.referenceId, points: e.redeemable, reason: e.reason, at: e.dueAt })),
+  ]
   return (
     <>
       <div className="balance">
@@ -587,12 +661,7 @@ export function WalletEditor({
           <Save {...a} label="确认入账" />
         </form>
       )}
-      {w.entries.some(
-        (e) =>
-          e.referenceId.startsWith('grant:') ||
-          e.referenceId.startsWith('opening:') ||
-          e.referenceId === 'local-opening',
-      ) && (
+      {correctable.length > 0 && (
         <form
           className="section"
           onSubmit={(e) => {
@@ -604,18 +673,11 @@ export function WalletEditor({
           <h3>申请冲正</h3>
           <Field label="原积分流水">
             <select required name="referenceId">
-              {w.entries
-                .filter(
-                  (e) =>
-                    e.referenceId.startsWith('grant:') ||
-                    e.referenceId.startsWith('opening:') ||
-                    e.referenceId === 'local-opening',
-                )
-                .map((e) => (
-                  <option key={e.referenceId} value={e.referenceId}>
-                    {dateTime(e.createdAt)} · {e.reason} · {e.changePoints} 分
-                  </option>
-                ))}
+              {correctable.map((e) => (
+                <option key={e.ref} value={e.ref}>
+                  {dateTime(e.at)} · {e.reason} · {e.points} 分 · {e.ref.slice(-12)}
+                </option>
+              ))}
             </select>
           </Field>
           <Field label="冲正原因">
@@ -633,12 +695,14 @@ export function EditorPanel({
   user,
   close,
   done,
+  changed,
 }: {
   openOrder: (id: string) => void
   editor: Editor
   user: Identity
   close: () => void
   done: () => void
+  changed: () => void
 }) {
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
@@ -671,7 +735,7 @@ export function EditorPanel({
           ) : editor.page === 'store' ? (
             <StoreEditor id={editor.id} done={done} />
           ) : editor.page === 'order' ? (
-            <OrderEditor id={editor.id!} user={user} done={done} code={editor.code} />
+            <OrderEditor id={editor.id!} user={user} done={done} changed={changed} code={editor.code} />
           ) : editor.page === 'wallet' ? (
             <WalletEditor id={editor.id!} done={done} admin={user.role === 'ADMIN'} openOrder={openOrder} />
           ) : (
