@@ -1,1 +1,1 @@
-export default definePageConfig({ navigationBarTitleText: '订单详情' })
+export default definePageConfig({ navigationStyle: 'default', navigationBarTitleText: '订单详情' })

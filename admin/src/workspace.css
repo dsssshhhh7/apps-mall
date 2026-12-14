@@ -2,7 +2,7 @@
   cursor: pointer;
 }
 .openRow:focus-visible {
-  outline: 2px solid var(--forest);
+  outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
 .ordersTable tr > :nth-child(3) {
@@ -82,7 +82,7 @@
   width: min(360px, 100%);
   margin-top: 12px;
   border-radius: 10px;
-  background: #152f27;
+  background: #28292b;
 }
 .surface .actions {
   flex-wrap: wrap;
@@ -103,8 +103,8 @@
   color: var(--muted);
 }
 .settlementTabs .active {
-  border-bottom-color: var(--forest);
-  color: var(--forest);
+  border-bottom-color: var(--accent);
+  color: var(--accent);
   font-weight: 650;
 }
 .bookMetrics {
@@ -138,7 +138,7 @@
 }
 .metricLabel {
   gap: 9px;
-  color: #52635a;
+  color: #555861;
   font-size: 13px;
 }
 .metricIcon,
@@ -151,12 +151,12 @@
 }
 .sage,
 .iconTile {
-  background: #e7f1e7;
-  color: #2c6951;
+  background: #fff1e8;
+  color: #c4470e;
 }
 .amber {
-  background: #f8efdc;
-  color: #946b2d;
+  background: #f4f4f6;
+  color: #5e616a;
 }
 .metricNumber {
   gap: 8px;
@@ -171,20 +171,12 @@
   font-size: 12px;
   letter-spacing: 0;
   font-weight: 500;
-  color: #68796e;
+  color: #666971;
 }
-.bookMetric.featuredMetric {
-  background: var(--deep);
-  color: white;
-  border-color: var(--deep);
-}
-.featuredMetric .metricLabel,
-.featuredMetric .metricNumber span {
-  color: #d1e1d3;
-}
-.featuredMetric .metricLabel svg {
-  color: #e0ce9a;
-}
+
+.bookMetrics {background:white;border:1px solid var(--line);border-radius:var(--radius);gap:0;}
+.bookMetric+.bookMetric {border-left:1px solid var(--line);}
+.featuredMetric .metricNumber,.featuredMetric .metricLabel svg {color:var(--accent);}
 .tableBar,
 .bookFoot,
 .importIntro,
@@ -197,14 +189,14 @@
   font-size: 15px;
 }
 .sectionTitle svg {
-  color: #41765a;
+  color: #e65311;
 }
 .tableSearch {
   gap: 7px;
   border: 1px solid var(--line);
   padding: 0 6px 0 10px;
   border-radius: 8px;
-  color: #708074;
+  color: #6f7177;
 }
 .tableSearch input {
   border: 0;
@@ -217,8 +209,8 @@
   font-size: 12px;
   border: 0;
   padding: 3px 7px;
-  background: #edf3eb;
-  color: #315f45;
+  background: #fff0e5;
+  color: #b33a07;
 }
 .personCell b,
 .moveMain b {
@@ -230,20 +222,20 @@
   color: var(--muted);
 }
 .avatar[data-color='1'] {
-  background: #eee6d5;
-  color: #856337;
+  background: #fff2e5;
+  color: #ae410e;
 }
 .avatar[data-color='2'] {
-  background: #dfe7ee;
-  color: #4d677e;
+  background: #f1f2f4;
+  color: #4a4d55;
 }
 .creditValue {
   font-weight: 650;
   gap: 6px;
-  color: #214c37;
+  color: #23252a;
 }
 .creditValue svg {
-  color: #9e864d;
+  color: #d95815;
 }
 .memberDate {
   font-size: 12px;
@@ -267,7 +259,7 @@
   text-align: left;
   padding: 12px 18px;
   gap: 12px;
-  border-bottom: 1px solid #edf0eb;
+  border-bottom: 1px solid #f0f0f1;
   justify-content: flex-start;
 }
 .movement:last-child {
@@ -278,12 +270,12 @@
   height: 32px;
   border-radius: 50%;
   justify-content: center;
-  background: #edf4eb;
-  color: #4d7756;
+  background: #fff1e6;
+  color: #b84007;
 }
 .moveIcon.out {
-  color: #90682f;
-  background: #f6efde;
+  color: #545861;
+  background: #f1f2f4;
 }
 .moveMain {
   flex: 1;
@@ -297,36 +289,22 @@
   text-align: right;
 }
 .moveSum b {
-  color: var(--forest);
+  color: var(--accent);
 }
 .movement > svg {
-  color: #819388;
+  color: #80838b;
 }
-.orderMetrics {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
-  margin: 0 0 16px;
-}
-.orderMetrics button {
-  padding: 13px 15px;
-  display: grid;
-  justify-content: start;
-  gap: 3px;
-  text-align: left;
-}
-.orderMetrics .chosen {
-  border-color: #87a88f;
-  background: #edf4ec;
-}
-.orderMetrics strong {
-  font-size: 25px;
-  color: #254c37;
-}
+
+.orderMetrics {display:flex;align-items:center;gap:28px;border-bottom:1px solid var(--line);margin-bottom:18px;overflow-x:auto;}
+.orderMetrics button {flex:none;gap:9px;border:0;border-bottom:3px solid transparent;background:transparent;padding:4px 1px 14px;border-radius:0;font-size:15px;color:var(--muted);}
+.orderMetrics button:hover {color:var(--ink);}
+.orderMetrics button.chosen {color:var(--accent);border-color:var(--orange);font-weight:650;}
+.orderMetrics strong {background:#e8e9ed;color:#555962;padding:1px 7px;border-radius:5px;font-size:12px;font-weight:600;}
+.orderMetrics .chosen strong {background:var(--orange);color:#fff;}
 .importOverlay {
   align-items: center;
   justify-content: center;
-  background: #172b2459;
+  background: #191b2059;
   padding: 16px;
 }
 .importBox {
@@ -337,7 +315,7 @@
   flex-direction: column;
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 16px 70px #152d273d;
+  box-shadow: 0 16px 70px #24262a30;
 }
 .importBox header {
   min-height: 74px;
@@ -358,11 +336,11 @@
 .dropzone {
   width: 100%;
   min-height: 116px;
-  border: 1.5px dashed #9ebca4;
-  background: #f3f8f1;
+  border: 1.5px dashed #efaf8f;
+  background: #fff9f5;
   display: flex;
   flex-direction: column;
-  color: #356146;
+  color: #a93f0f;
   margin-bottom: 12px;
 }
 .previewHead {
@@ -390,7 +368,7 @@
   top: 0;
 }
 .resultREADY {
-  color: #356a47;
+  color: #305d98;
 }
 .resultERROR {
   color: #a23d32;
@@ -410,7 +388,7 @@
   text-align: center;
 }
 .importSuccess > svg {
-  color: var(--forest);
+  color: var(--accent);
 }
 .quiet,
 .subtleButton,
@@ -462,10 +440,7 @@
   .metricNumber {
     margin-top: 8px;
   }
-  .orderMetrics {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
+  .orderMetrics { gap: 18px; }
   .tableSearch input {
     max-width: 135px;
   }
@@ -490,9 +465,9 @@ article[data-panel] .cell b {font-weight:610;}
 [data-panel=verify] .scanPreview {object-fit:cover;max-height:280px;}
 [data-panel=settlements] form.surface,[data-panel=review] form.surface {max-width:850px;}
 [data-panel=rules] input[type=number] {text-align:right;}
-[data-panel] .surface:has(table) .tools {background:#fffefa;}
-.pill.stateWAIT_PAY,.pill.statePAID,.pill.stateWAIT_VERIFY {background:#f6edd8;color:#765520;}
+[data-panel] .surface:has(table) .tools {background:#ffffff;}
+.pill.stateWAIT_PAY,.pill.statePAID,.pill.stateWAIT_VERIFY {background:#fff1e3;color:#a83d0c;}
 .pill.stateREFUND_REQUESTED,.pill.stateREFUNDING {background:#fae8e0;color:#963d28;}
-.pill.stateCANCELED,.pill.stateREFUNDED {background:#ebede8;color:#566357;}
+.pill.stateCANCELED,.pill.stateREFUNDED {background:#f3f3f4;color:#64676d;}
 .metricNumber {font-variant-numeric:tabular-nums;}
 @media (prefers-reduced-motion: reduce){button {transition:none;}}

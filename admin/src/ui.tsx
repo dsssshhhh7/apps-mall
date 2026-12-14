@@ -4,7 +4,7 @@ export function Mark() {
   return (
     <svg width="32" height="32" viewBox="0 0 40 40" fill="none" aria-hidden="true">
       <circle cx="20" cy="20" r="15" stroke="currentColor" strokeWidth="3" />
-      <circle cx="25" cy="13" r="3" fill="#d1b37f" />
+      <circle cx="25" cy="13" r="3" fill="currentColor" />
       <path d="m6 26 10-11 7 8 4-5 8 11-3 3-5-8-4 6-7-9-7 9ZM25 30l7 7h5l-9-10Z" fill="currentColor" />
     </svg>
   )

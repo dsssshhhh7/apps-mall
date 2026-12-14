@@ -29,7 +29,7 @@ class MemberProfileTest {
     var mini = auth.memberSession("wx-link-test");
     var credentials = new MemberProfile.Credentials("member_link", "long-enough-12");
     profile.bind(as(mini), credentials);
-    var app = profile.login(credentials);
+    var app = profile.login(new MemberProfile.Login(credentials.login(), credentials.password()));
     assertThat(app.user().id()).isEqualTo(mini.user().id());
     assertThat(app.token()).isNotEqualTo(mini.token());
     assertThatThrownBy(() -> profile.register(credentials)).isInstanceOf(MallException.class);
@@ -49,7 +49,7 @@ class MemberProfileTest {
     assertThat(
             profile
                 .addresses(
-                    as(profile.login(new MemberProfile.Credentials("addressuser", "addresspass"))))
+                    as(profile.login(new MemberProfile.Login("addressuser", "addresspass"))))
                 .getFirst()
                 .id())
         .isEqualTo(second);

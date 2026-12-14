@@ -24,13 +24,13 @@ export default defineAppConfig({
     navigationBarTitleText: '奇奥商城',
     navigationBarBackgroundColor: '#ffffff',
     navigationBarTextStyle: 'black',
-    backgroundColor: '#f6f7f5',
+    backgroundColor: '#f6f6f7',
   },
   permission: { 'scope.userLocation': { desc: '用于按距离排列附近社区门店' } },
   requiredPrivateInfos: ['getLocation'],
   tabBar: {
-    color: '#5d6c70',
-    selectedColor: '#085b60',
+    color: '#707279',
+    selectedColor: '#e44d0b',
     backgroundColor: '#ffffff',
     borderStyle: 'white',
     list: [

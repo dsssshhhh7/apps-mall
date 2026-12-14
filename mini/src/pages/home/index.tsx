@@ -18,7 +18,10 @@ function HomeVideo({ banner, visible }: { banner: Content['banner']; visible: bo
       else video?.pause()
       return
     }
-    const player = (context.current ??= Taro.createVideoContext('showcase', Taro.getCurrentInstance().page ?? undefined))
+    const player = (context.current ??= Taro.createVideoContext(
+      'showcase',
+      Taro.getCurrentInstance().page ?? undefined,
+    ))
     if (play) player.play()
     else player.pause()
   }, [])
@@ -123,12 +126,18 @@ export default function Home() {
         <View className="quickLink" onClick={() => tab('redeem')}>
           <Icon name="Gift" />
           <Text>积分兑换</Text>
-          <Icon name="ChevronRight" small />
         </View>
         <View className="quickLink" onClick={() => tab('stores')}>
           <Icon name="Store" />
-          <Text>社区店</Text>
-          <Icon name="ChevronRight" small />
+          <Text>附近门店</Text>
+        </View>
+        <View className="quickLink" onClick={() => go('orders')}>
+          <Icon name="Package" />
+          <Text>我的订单</Text>
+        </View>
+        <View className="quickLink" onClick={() => go('cart')}>
+          <Icon name="ShoppingBag" />
+          <Text>购物车</Text>
         </View>
       </View>
       <View className="between section">

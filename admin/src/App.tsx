@@ -39,6 +39,8 @@ import {
   LogOut,
   PanelLeft,
   CalendarDays,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 import { SettlementCenter } from './SettlementCenter'
 import { MerchantOrders, MerchantAccounts } from './MerchantDesk'
@@ -173,7 +175,7 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
             ['WAIT_VERIFY', '待核销'],
             ['REFUND_REQUESTED', '待处理退款'],
           ].map(([key, title]) => (
-            <button key={title} className={key === status ? 'chosen' : ''} onClick={() => changeStatus(key)}>
+            <button key={title} aria-pressed={key === status} className={key === status ? 'chosen' : ''} onClick={() => changeStatus(key)}>
               <span>{title}</span>
               <strong>{counts.data ? counts.data[key || 'ALL'] || 0 : '—'}</strong>
             </button>
@@ -652,6 +654,7 @@ function Rules({ rev, done }: { rev: number } & Done) {
   )
 }
 function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
+  const [visible, setVisible] = useState(false)
   const a = useSave(() => {})
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -664,21 +667,28 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
   }
   return (
     <main className="login">
+      <div className="loginPhoto" aria-hidden="true" />
       <form className="surface" onSubmit={submit}>
         <div className="brand">
-          <Mark />
+          <span className="brandSign"><Mark /></span>
           奇奥商城
         </div>
         <h1>管理后台</h1>
         <Field label="账号">
           <input required name="login" autoComplete="username" autoFocus />
         </Field>
-        <Field label="密码">
-          <input required name="password" type="password" autoComplete="current-password" />
-        </Field>
+        <div className="formField">
+          <label htmlFor="staff-password">密码</label>
+          <div className="passwordControl">
+            <input id="staff-password" required name="password" type={visible ? 'text' : 'password'} autoComplete="current-password" />
+            <button type="button" aria-label={visible ? '隐藏密码' : '显示密码'} onClick={() => setVisible(!visible)}>
+              {visible ? <EyeOff size={18} /> : <Eye size={18} />}
+            </button>
+          </div>
+        </div>
         <Message error={a.error} />
         <button disabled={a.busy} className="primary">
-          登录
+          {a.busy ? '登录中…' : '登录'}
         </button>
       </form>
     </main>

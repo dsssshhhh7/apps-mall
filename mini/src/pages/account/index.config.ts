@@ -1,1 +1,1 @@
-export default definePageConfig({ navigationBarTitleText: '会员账号' })
+export default definePageConfig({ navigationStyle: 'default', navigationBarTitleText: '会员账号' })

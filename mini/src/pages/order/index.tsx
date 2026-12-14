@@ -1,6 +1,6 @@
 import { Voucher } from './Voucher'
 import { useEffect, useState } from 'react'
-import {NavigationHost} from '../../NavigationHost'
+import { NavigationHost } from '../../NavigationHost'
 import Taro from '@tarojs/taro'
 import { Button, Image, Text, View } from '@tarojs/components'
 import { info, mapStore, media, member, request, tip, useAction, usePageData } from '../../api'
@@ -17,25 +17,28 @@ interface Prepay {
 export default function Order() {
   const id = Taro.useRouter().params.id || '',
     path = '/me/orders/' + id
-  const {data,error,refresh}=usePageData(async()=>{
-    const d=await member<OrderDetail>(path)
-    const drift=d.serverTime?d.serverTime-Date.now():0
-    return {d,drift,config:await info()}
+  const { data, error, refresh } = usePageData(async () => {
+    const d = await member<OrderDetail>(path)
+    const drift = d.serverTime ? d.serverTime - Date.now() : 0
+    return { d, drift, config: await info() }
   })
   const action = useAction()
   const [choosing, choose] = useState(false),
     [quantities, setQuantities] = useState<Record<string, number>>({})
   const [returnKey, setReturnKey] = useState('')
-  const [deviceNow,setNow]=useState(Date.now)
-  const now=deviceNow+(data?.drift||0)
-  const refundLimit=data?.d.order.refundUntil,validUntil=data?.d.voucherExpiresAt
-  Taro.useDidShow(()=>setNow(Date.now()))
-  useEffect(()=>{
-    const next=Math.min(...[refundLimit,validUntil].filter((t):t is number=>typeof t==='number'&&t>now))
-    if(!Number.isFinite(next))return
-    const timer=setTimeout(()=>setNow(Date.now()),Math.min(next-now,86400000))
-    return ()=>clearTimeout(timer)
-  },[now,refundLimit,validUntil])
+  const [deviceNow, setNow] = useState(Date.now)
+  const now = deviceNow + (data?.drift || 0)
+  const refundLimit = data?.d.order.refundUntil,
+    validUntil = data?.d.voucherExpiresAt
+  Taro.useDidShow(() => setNow(Date.now()))
+  useEffect(() => {
+    const next = Math.min(
+      ...[refundLimit, validUntil].filter((t): t is number => typeof t === 'number' && t > now),
+    )
+    if (!Number.isFinite(next)) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - now, 86400000))
+    return () => clearTimeout(timer)
+  }, [now, refundLimit, validUntil])
   if (!data || error) return <Notice error={error} retry={refresh} />
   const { d, config } = data,
     o = d.order,
@@ -108,13 +111,17 @@ export default function Order() {
     } else await refresh()
   }
   return (
-    <View className="pad orderPage"><NavigationHost store={d.pickupStore}/>
+    <View className="pad orderPage">
+      <NavigationHost store={d.pickupStore} />
       <View className="wallet">
         <Text className="heading">{labels[o.status]}</Text>
         <View className="gap">{amount(o)}</View>
+        {canRefund && <Text className="small">退单截止　{dateTime(o.refundUntil!)}（北京时间）</Text>}
       </View>
-      {o.redeemCode && (!d.voucherExpiresAt||now<d.voucherExpiresAt) && <Voucher code={o.redeemCode} expires={d.voucherExpiresAt} />}
-      {d.voucherExpiresAt!=null && now>=d.voucherExpiresAt && o.status === 'WAIT_VERIFY' && (
+      {o.redeemCode && (!d.voucherExpiresAt || now < d.voucherExpiresAt) && (
+        <Voucher code={o.redeemCode} expires={d.voucherExpiresAt} />
+      )}
+      {d.voucherExpiresAt != null && now >= d.voucherExpiresAt && o.status === 'WAIT_VERIFY' && (
         <View className="block">凭证已到期，积分退回处理中。</View>
       )}
       <View className="block">
@@ -124,7 +131,7 @@ export default function Order() {
             end="导航"
             onClick={() =>
               action.run(async () => {
-                const store=d.pickupStore || (await request<{store:Store}>('/stores/'+o.storeId)).store
+                const store = d.pickupStore || (await request<{ store: Store }>('/stores/' + o.storeId)).store
                 await mapStore(store)
               })
             }
@@ -139,9 +146,20 @@ export default function Order() {
         )}
         {d.parcels?.length > 1
           ? d.parcels.map((p) => (
-              <Row key={p.merchantId} title={p.merchantName} end={p.tracking || '待发货'} onClick={p.tracking?()=>Taro.setClipboardData({data:p.tracking}):undefined} />
+              <Row
+                key={p.merchantId}
+                title={p.merchantName}
+                end={p.tracking || '待发货'}
+                onClick={p.tracking ? () => Taro.setClipboardData({ data: p.tracking }) : undefined}
+              />
             ))
-          : o.tracking && <Row title="物流" end={o.tracking} onClick={()=>Taro.setClipboardData({data:o.tracking})} />}
+          : o.tracking && (
+              <Row
+                title="物流"
+                end={o.tracking}
+                onClick={() => Taro.setClipboardData({ data: o.tracking })}
+              />
+            )}
       </View>
       <View className="block">
         {d.lines.map((l) => (
@@ -149,17 +167,25 @@ export default function Order() {
             <Image className="thumb" src={media(l.image)} />
             <View className="grow">
               {l.name}
-              <View className="small">{l.spec}</View>{d.kits?.some(k=>k.itemId===l.itemId)&&<View className="small">装箱清单　{d.kits.find(k=>k.itemId===l.itemId)?.contents}</View>}
+              <View className="small">{l.spec}</View>
+              {d.kits?.some((k) => k.itemId === l.itemId) && (
+                <View className="small">装箱清单　{d.kits.find((k) => k.itemId === l.itemId)?.contents}</View>
+              )}
             </View>
             × {l.quantity}
           </View>
         ))}
         <Row title="合计" end={amount(o)} />
-        <Text className="small" selectable>
-          订单号　{o.id}
-        </Text>
+        <View className="receiptNumber" onClick={() => Taro.setClipboardData({ data: o.id })}>
+          <Text className="small grow" selectable>
+            订单号　{o.id}
+          </Text>
+          <Text className="textAction">复制</Text>
+        </View>
         <View className="small">下单　{dateTime(o.createdAt)}</View>
-        {o.refundUntil && <View className="small">退单截止　{dateTime(o.refundUntil)}（北京时间）</View>}
+        {!canRefund && o.refundUntil && (
+          <View className="small">退单截止　{dateTime(o.refundUntil)}（北京时间）</View>
+        )}
         {eligible > 0 &&
           o.eligibleAt != null &&
           !['REFUNDED', 'REFUND_REQUESTED', 'REFUNDING'].includes(o.status) && (
@@ -168,7 +194,7 @@ export default function Order() {
             </View>
           )}
       </View>
-      <View className="block">
+      <View className="block orderHistory">
         <Text className="itemname">订单进度</Text>
         {d.events.map((e, i) => (
           <Row key={i} title={labels[e.status]} end={dateTime(e.occurredAt)} />
@@ -188,8 +214,12 @@ export default function Order() {
       )}
       <View className="vert">
         {o.status === 'WAIT_PAY' && (
-          <Button className="primary" disabled={action.busy} onClick={() => action.run(pay)}>
-            {config.local ? '本地测试支付' : '微信支付'}
+          <Button
+            className="primary"
+            disabled={action.busy || config.payment === 'UNCONFIGURED'}
+            onClick={() => action.run(pay)}
+          >
+            {config.local ? '本地测试支付' : config.payment === 'UNCONFIGURED' ? '支付暂未开放' : '微信支付'}
           </Button>
         )}
         {(o.status === 'WAIT_PAY' ||
@@ -237,7 +267,7 @@ export default function Order() {
               .map((l) => (
                 <View className="between gap" key={l.itemId}>
                   <Text>{l.name}</Text>
-                  <View className="flex">
+                  <View className="qty">
                     <Button
                       size="mini"
                       disabled={!quantities[l.itemId]}

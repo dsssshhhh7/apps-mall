@@ -143,14 +143,17 @@ export default function Checkout() {
                 ['address', '省市区、街道及门牌号'],
               ] as const
             ).map(([k, label]) => (
-              <View key={k}><Text className="fieldCaption">{label}</Text><Input
-                className="field"
-                placeholder={label}
-                type={k === 'phone' ? 'number' : 'text'}
-                maxlength={k === 'phone' ? 11 : k === 'receiver' ? 50 : 240}
-                value={place[k]}
-                onInput={(e) => setPlace({ ...place, [k]: e.detail.value })}
-              /></View>
+              <View key={k}>
+                <Text className="fieldCaption">{label}</Text>
+                <Input
+                  className="field"
+                  placeholder={label}
+                  type={k === 'phone' ? 'number' : 'text'}
+                  maxlength={k === 'phone' ? 11 : k === 'receiver' ? 50 : 240}
+                  value={place[k]}
+                  onInput={(e) => setPlace({ ...place, [k]: e.detail.value })}
+                />
+              </View>
             ))}
           </>
         ) : (
@@ -158,7 +161,10 @@ export default function Checkout() {
             mode="selector"
             range={data.stores.map((s) => s.city + ' · ' + s.name)}
             disabled={!data.stores.length}
-            value={Math.max(0, data.stores.findIndex((entry) => entry.id === store?.id))}
+            value={Math.max(
+              0,
+              data.stores.findIndex((entry) => entry.id === store?.id),
+            )}
             onChange={(e) => {
               const selected = data.stores[Number(e.detail.value)]
               if (selected) setSid(selected.id)
@@ -208,17 +214,33 @@ export default function Checkout() {
           ? '兑换不再参与分红，履约前取消可退分。'
           : data.config.local
             ? '本地联调订单，付款步骤使用测试支付。'
-            : '提交订单后可使用微信支付。'}
+            : data.config.payment === 'UNCONFIGURED'
+              ? '支付暂未开放，提交后订单将保留 30 分钟。'
+              : '提交订单后可使用微信支付。'}
       </Text>
-      {gift && total>(data.wallet?.balance??0) && <View className="inlineNote">可兑换积分还差 {(total-(data.wallet?.balance??0)).toLocaleString()} 分。</View>}
-      <View className="sticky checkoutFoot"><View><Text className="small">{gift?'扣除积分':'合计'}</Text><View className={gift?'points':'price'}>{gift?total.toLocaleString()+' 分':yuan(total)}</View></View><Button
-        className="primary"
-        loading={action.busy}
-        disabled={action.busy || unavailable || (!ship && !store) || (gift && total > (data.wallet?.balance ?? 0))}
-        onClick={() => action.run(submit)}
-      >
-        {changed ? '按新信息确认' : gift ? '确认兑换' : '提交订单'}
-      </Button></View>
+      {gift && total > (data.wallet?.balance ?? 0) && (
+        <View className="inlineNote">
+          可兑换积分还差 {(total - (data.wallet?.balance ?? 0)).toLocaleString()} 分。
+        </View>
+      )}
+      <View className="sticky checkoutFoot">
+        <View>
+          <Text className="small">{gift ? '扣除积分' : '合计'}</Text>
+          <View className={gift ? 'points' : 'price'}>
+            {gift ? total.toLocaleString() + ' 分' : yuan(total)}
+          </View>
+        </View>
+        <Button
+          className="primary"
+          loading={action.busy}
+          disabled={
+            action.busy || unavailable || (!ship && !store) || (gift && total > (data.wallet?.balance ?? 0))
+          }
+          onClick={() => action.run(submit)}
+        >
+          {changed ? '按新信息确认' : gift ? '确认兑换' : '提交订单'}
+        </Button>
+      </View>
     </View>
   )
 }

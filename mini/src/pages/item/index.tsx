@@ -3,7 +3,7 @@ import Taro from '@tarojs/taro'
 import { Button, Image, Picker, Text, View } from '@tarojs/components'
 import { cart, checkout, go, media, member, request, saveCart, tip, usePageData } from '../../api'
 import { delivery, itemPrice, type Item, type Store, type Wallet, type ItemOptions } from '../../types'
-import { Notice } from '../../ui'
+import { Icon, Notice } from '../../ui'
 export default function Product() {
   const route = Taro.useRouter().params
   const { data, error, refresh } = usePageData(async () => {
@@ -58,7 +58,12 @@ export default function Product() {
         <View className="heading gap">{i.name}</View>
         <Text className={gift ? 'points' : 'price'}>{itemPrice(i)}</Text>
         <View className="muted gap">{i.description}</View>
-        {data.options.packList&&<View className="block"><Text className="itemname">每套装箱清单</Text><View className="gap">{data.options.packList}</View></View>}
+        {data.options.packList && (
+          <View className="block">
+            <Text className="itemname">每套装箱清单</Text>
+            <View className="gap">{data.options.packList}</View>
+          </View>
+        )}
         <View className="block gap">
           <View className="between">
             {data.variants.length > 1 ? (
@@ -101,7 +106,10 @@ export default function Product() {
               mode="selector"
               range={shops.map((x) => x.city + ' · ' + x.name)}
               disabled={!shops.length}
-              value={Math.max(0, shops.findIndex((entry) => entry.id === s?.id))}
+              value={Math.max(
+                0,
+                shops.findIndex((entry) => entry.id === s?.id),
+              )}
               onChange={(e) => {
                 const selected = shops[Number(e.detail.value)]
                 if (selected) setStore(selected.id)
@@ -149,12 +157,13 @@ export default function Product() {
       </View>
       <View className="sticky">
         {!gift && (
-          <Button className="ghost" onClick={() => go('cart')}>
+          <Button className="ghost cartShortcut" onClick={() => go('cart')}>
+            <Icon name="ShoppingBag" small />
             购物车
           </Button>
         )}
         {!gift && i.priceFen > 0 && (
-          <Button className="ghost rowbtn" disabled={!i.stock} onClick={add}>
+          <Button className="ghost rowbtn addItem" disabled={!i.stock} onClick={add}>
             加入购物车
           </Button>
         )}
@@ -166,7 +175,9 @@ export default function Product() {
           {tooFew
             ? '可兑换积分不足'
             : count > i.stock
-              ? i.stock ? '库存不足' : '暂无库存'
+              ? i.stock
+                ? '库存不足'
+                : '暂无库存'
               : gift
                 ? '立即兑换'
                 : i.priceFen

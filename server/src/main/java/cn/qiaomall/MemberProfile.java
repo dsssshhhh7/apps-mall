@@ -32,6 +32,8 @@ class MemberProfile {
 
   record Account(String id, String name, String passwordHash) {}
 
+  record Login(@NotBlank @Size(max = 48) String login, @NotBlank @Size(max = 64) String password) {}
+
   record Address(String id, String receiver, String phone, String address, boolean isDefault) {}
 
   record AddressForm(
@@ -41,7 +43,7 @@ class MemberProfile {
       boolean isDefault) {}
 
   @PostMapping("/auth/account")
-  Session login(@Valid @RequestBody Credentials form) {
+  Session login(@Valid @RequestBody Login form) {
     var account =
         db.sql(
                 "SELECT m.id,m.name,a.password_hash FROM member_account a JOIN mall_member m ON"
