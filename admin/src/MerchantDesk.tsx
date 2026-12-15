@@ -4,7 +4,13 @@ import { api, dateTime, labels, useData, type Line } from './api'
 import { Cell, Field, Message, Table, useSave } from './ui'
 
 type Row = { id: string; status: string; createdAt: number; receiver: string; tracking: string }
-type Delivery = { order: Row; phone: string; address: string; lines: Line[];kits:{itemId:string;contents:string}[] }
+type Delivery = {
+  order: Row
+  phone: string
+  address: string
+  lines: Line[]
+  kits: { itemId: string; contents: string }[]
+}
 function PackageEditor({ id, close, done }: { id: string; close: () => void; done: () => void }) {
   const r = useData<Delivery>('/merchant/orders/' + id),
     save = useSave(done)
@@ -24,11 +30,22 @@ function PackageEditor({ id, close, done }: { id: string; close: () => void; don
             <>
               <div className="split">
                 <small>{id}</small>
-                <b className={'pill state'+r.data.order.status}>{labels[r.data.order.status]}</b>
+                <b className={'pill state' + r.data.order.status}>{labels[r.data.order.status]}</b>
               </div>
               <div className="section">
                 {r.data.lines.map((l) => (
-                  <Cell key={l.itemId} image={l.image} title={l.name} sub={l.spec + '　× ' + l.quantity+'　'+(r.data?.kits?.find(k=>k.itemId===l.itemId)?.contents||'')} />
+                  <Cell
+                    key={l.itemId}
+                    image={l.image}
+                    title={l.name}
+                    sub={
+                      l.spec +
+                      '　× ' +
+                      l.quantity +
+                      '　' +
+                      (r.data?.kits?.find((k) => k.itemId === l.itemId)?.contents || '')
+                    }
+                  />
                 ))}
               </div>
               <dl>
@@ -70,8 +87,8 @@ function PackageEditor({ id, close, done }: { id: string; close: () => void; don
     </div>
   )
 }
-export function MerchantOrders() {
-  const [status, setStatus] = useState('PAID'),
+export function MerchantOrders({ today }: { today: boolean }) {
+  const [status, setStatus] = useState(today ? 'TODAY' : 'PAID'),
     [q, query] = useState(''),
     [term, filter] = useState(''),
     [page, turn] = useState(0),
@@ -110,6 +127,7 @@ export function MerchantOrders() {
             {[
               ['PAID', '待发货'],
               ['SHIPPED', '已发货'],
+              ['TODAY', '今日订单'],
               ['', '全部订单'],
             ].map(([v, t]) => (
               <option key={v} value={v}>
@@ -119,8 +137,8 @@ export function MerchantOrders() {
           </select>
           <input
             type="search"
-            aria-label="订单号或收件人"
-            placeholder="订单号或收件人"
+            aria-label="订单号、收件人或运单号"
+            placeholder="订单号、收件人或运单号"
             value={q}
             onChange={(e) => query(e.target.value)}
           />

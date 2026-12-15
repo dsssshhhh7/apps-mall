@@ -564,7 +564,7 @@ class TradingStatements {
         .update();
   }
 
-  private static final String STORE_SQL =
+  static final String STORE_SQL =
       "SELECT s.id,t.name store,p.name partner,m.name"
           + " allowance_member,s.start_day,s.end_day,s.capital_fen,s.revenue_fen,s.cost_fen,s.basis_fen,s.company_fen,s.partner_fen,s.allowance_fen,s.partner_points,s.allowance_points,s.due_at,s.reason"
           + " FROM store_statement s JOIN mall_store t ON t.id=s.store_id JOIN mall_member p ON"

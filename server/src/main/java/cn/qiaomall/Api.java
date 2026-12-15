@@ -322,17 +322,20 @@ class Api {
 
   @GetMapping("/admin/clerks")
   List<Map<String, Object>> clerks(HttpServletRequest r) {
-    auth.admin(r);
-    return db.sql(
-            "SELECT s.login,s.name,t.name AS store FROM mall_staff s JOIN mall_store t ON"
-                + " t.id=s.store_id ORDER BY t.name,s.login")
-        .query()
-        .listOfRows();
+    var who = auth.teamManager(r);
+    return db.sql("""
+        SELECT s.id,s.login,s.name,t.name AS store,IFNULL(p.disabled,0) AS disabled,
+          CASE WHEN p.partner_id IS NULL THEN 'CLERK' ELSE 'PARTNER' END AS role
+        FROM mall_staff s JOIN mall_store t ON t.id=s.store_id LEFT JOIN staff_profile p ON p.id=s.id
+        WHERE ? OR (s.store_id=? AND p.partner_id IS NULL) ORDER BY t.name,s.login
+        """)
+        .params(who.isAdmin(),who.storeId()).query().listOfRows();
   }
 
   @PostMapping("/admin/clerks")
   void newClerk(HttpServletRequest r, @Valid @RequestBody ClerkForm f) {
-    auth.admin(r);
+    var who=auth.teamManager(r);
+    if (!who.isAdmin() && !f.storeId().equals(who.storeId())) throw MallException.denied();
     catalog.store(f.storeId());
     try {
       db.sql("INSERT INTO mall_staff(id,login,password_hash,name,store_id) VALUES(?,?,?,?,?)")

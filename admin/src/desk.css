@@ -1,0 +1,320 @@
+.mobileDesk {
+  display: none;
+}
+.dailyStrip,
+.deskGrid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0;
+}
+.dailyStrip {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  margin: 0 0 20px;
+  overflow: hidden;
+}
+.dailyStrip button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  border: none;
+  border-radius: 0;
+  padding: 24px 12%;
+  color: var(--muted);
+  position: relative;
+}
+.dailyStrip button + button:before {
+  content: '';
+  width: 1px;
+  height: 50%;
+  background: var(--line);
+  position: absolute;
+  left: 0;
+  top: 25%;
+}
+.dailyStrip button:first-child {
+  background: #fff3e9;
+  color: var(--accent);
+}
+.dailyStrip button:hover {
+  background: #fff7f1;
+}
+.dailyStrip strong,
+.rankTotal strong {
+  font-size: clamp(23px, 2vw, 32px);
+  line-height: 1.2;
+  font-weight: 620;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.dailyStrip button:first-child strong,
+.rankTotal strong {
+  color: var(--accent);
+}
+.deskGrid {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 20px;
+  align-items: start;
+}
+.deskSection {
+  padding: 24px;
+  overflow-wrap: anywhere;
+}
+.deskSection h2 {
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+}
+.deskSection h2 > svg {
+  color: var(--orange);
+}
+.deskSection .inset {
+  padding: 0;
+  border: 0;
+  margin: 18px 0;
+}
+.deskSection .inset h2 {
+  display: none;
+}
+.deskSection .actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 10px;
+}
+.deskSection .actions input {
+  width: 100%;
+  min-width: 0;
+}
+.deskSection .scanPreview {
+  object-fit: cover;
+  max-height: 250px;
+  width: 100%;
+}
+.taskButton,
+.taskLink {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 50px;
+  font-size: 15px;
+}
+.taskButton {
+  margin: 20px 0 10px;
+  padding-inline: 18px;
+}
+.taskLink {
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 16px 0;
+}
+.taskLink:last-child {
+  border-bottom: 0;
+}
+.taskLink span {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 13px;
+}
+.taskLink svg,
+.taskButton svg:last-child {
+  margin-left: auto;
+}
+.taskLink span + svg {
+  margin-left: 4px;
+}
+.rankTotal {
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  margin: 24px 0;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.rankLine {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 18px minmax(0, 1fr) auto minmax(96px, auto);
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.rankLine i {
+  height: 5px;
+  background: #f79055;
+  display: block;
+  margin-top: 8px;
+  border-radius: 5px;
+}
+.rankLine:first-of-type i {
+  background: var(--orange);
+}
+.rankLine span,
+.rankLine b {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.miniEdit {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.miniEdit + .miniEdit {
+  margin-top: 8px;
+}
+.miniEdit input {
+  max-width: 148px;
+}
+.miniEdit input[type='number'] {
+  width: 90px;
+}
+.statement {
+  margin-bottom: 16px;
+  max-width: 820px;
+}
+.statement dd {
+  text-align: right;
+}
+.deskSection .formField {
+  margin: 18px 0;
+}
+[data-panel='stock'] .cell img {
+  width: 52px;
+  height: 52px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+[data-panel='returns'] td {
+  overflow-wrap: anywhere;
+}
+[data-panel='work'] .heading h1 {
+  margin: 5px 0 0;
+}
+@media (max-width: 1000px) {
+  .deskGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .app:has(.mobileDesk) .body > article {
+    padding: 20px 14px calc(92px + env(safe-area-inset-bottom));
+  }
+  .mobileDesk {
+    display: flex;
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 2;
+    padding-bottom: env(safe-area-inset-bottom);
+    background: white;
+    border-top: 1px solid var(--line);
+  }
+  .mobileDesk button {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+    border: none;
+    padding: 9px 0;
+    font-size: 12px;
+    color: #60626b;
+    border-radius: 0;
+  }
+  .mobileDesk button.active {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .dailyStrip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-bottom: 14px;
+  }
+  .dailyStrip button {
+    padding: 16px 18px;
+    gap: 5px;
+  }
+  .dailyStrip button:nth-child(3):before {
+    display: none;
+  }
+  .dailyStrip button:nth-child(-n + 2) {
+    border-bottom: 1px solid var(--line);
+  }
+  .deskGrid {
+    gap: 14px;
+  }
+  .deskSection {
+    padding: 17px;
+  }
+  .rankLine {
+    grid-template-columns: 12px minmax(0, 1fr) auto auto;
+    gap: 8px;
+    font-size: 13px;
+  }
+  .rankTotal {
+    margin: 15px 0;
+    gap: 8px;
+  }
+  .statement .split {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .app:has(.mobileDesk) :is(input, textarea, select, button),
+  .drawer :is(input, textarea, select, button) {
+    min-height: 42px;
+  }
+  .app:has(.mobileDesk) :is(input, textarea, select) {
+    font-size: 16px;
+  }
+  .deskList .scroll :is(table, tbody, tr) {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+  .deskList .scroll thead {
+    display: none;
+  }
+  .deskList .scroll tr {
+    padding: 13px 14px;
+    border-bottom: 6px solid var(--wash);
+  }
+  .deskList .scroll td[data-label] {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    text-align: right;
+    gap: 10px;
+    border: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    padding: 6px 0;
+    min-width: 0;
+    width: auto;
+  }
+  .deskList .scroll td[data-label]:before {
+    content: attr(data-label);
+    color: var(--muted);
+    flex: none;
+    font-size: 12px;
+    text-align: left;
+    max-width: 60px;
+  }
+  .miniEdit {
+    justify-content: flex-end;
+  }
+  .miniEdit input {
+    max-width: 112px;
+  }
+  .miniEdit button {
+    padding-inline: 9px;
+  }
+  [data-panel='returns'] .cell small {
+    white-space: normal;
+    word-break: break-all;
+  }
+  [data-panel='dispatch'] td .link {
+    background: var(--pale);
+    padding: 8px 20px;
+  }
+}

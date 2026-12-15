@@ -55,7 +55,10 @@ class ReturnedStock {
   @Transactional(isolation = Isolation.READ_COMMITTED)
   public void receive(
       HttpServletRequest r, @PathVariable String order, @Valid @RequestBody Receive f) {
-    var who = auth.admin(r);
+    var who = auth.user(r);
+    if (!who.isAdmin() && (!"MERCHANT".equals(who.role()) ||
+        db.sql("SELECT COUNT(*) FROM parcel_line WHERE order_id=? AND item_id=? AND merchant_id=?")
+          .params(order,f.itemId(),who.id()).query(Integer.class).single()==0)) throw MallException.denied();
     int remaining =
         db.sql(
                 "SELECT units-received FROM stock_to_receive WHERE order_id=? AND item_id=? FOR"

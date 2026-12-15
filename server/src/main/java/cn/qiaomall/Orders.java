@@ -31,7 +31,7 @@ class Orders {
   private void requireAccess(Identity u, OrderRow o) {
     if (u.isAdmin()) return;
     if (u.isMember() && u.id().equals(o.memberId())) return;
-    if ("CLERK".equals(u.role()) && u.storeId() != null && u.storeId().equals(o.storeId())) return;
+    if (u.storeStaff() && u.storeId() != null && u.storeId().equals(o.storeId())) return;
     throw MallException.missing();
   }
 
@@ -789,7 +789,7 @@ class Orders {
   }
 
   String findVoucher(Identity u, String code) {
-    if (!"CLERK".equals(u.role())) throw MallException.denied();
+    if (!u.storeStaff()) throw MallException.denied();
     return db.sql(
             "SELECT o.id FROM mall_order o LEFT JOIN voucher_term t ON t.order_id=o.id WHERE"
                 + " o.redeem_code=? AND o.store_id=? AND o.status='WAIT_VERIFY' AND (t.expires_at"
@@ -814,7 +814,7 @@ class Orders {
   public void verify(Identity u, String id, String code) {
     OrderRow o = load(id, true);
     requireAccess(u, o);
-    if (!"CLERK".equals(u.role())) throw MallException.denied();
+    if (!u.storeStaff()) throw MallException.denied();
     Long until = voucherExpiry(id);
     if (until != null && clock.millis() >= until) throw MallException.bad("核销凭证已到期");
     if (!"WAIT_VERIFY".equals(o.status())

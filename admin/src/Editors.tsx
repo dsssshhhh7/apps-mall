@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react'
 import {
   api,
+  session,
   useData,
   type Item,
   type Store,
@@ -45,7 +46,7 @@ const blankItem = (kind: Kind) => ({
   tierYuan: 0,
   storeIds: [] as string[],
   merchantId: '',
-  options: { styleCode: '', validDays: 0, certificateNo: '', certificateImage: '',packList:'' },
+  options: { styleCode: '', validDays: 0, certificateNo: '', certificateImage: '', packList: '' },
 })
 type ItemForm = ReturnType<typeof blankItem>
 function ProductForm({
@@ -90,7 +91,14 @@ function ProductForm({
           onChange={(e) => update('options', { ...f.options, styleCode: e.target.value })}
         />
       </Field>
-      <Field label="每套装箱清单（可选）"><textarea maxLength={1200} value={f.options.packList} onChange={e=>update("options",{...f.options,packList:e.target.value})} placeholder="每行填写商品、规格和每套件数"/></Field>
+      <Field label="每套装箱清单（可选）">
+        <textarea
+          maxLength={1200}
+          value={f.options.packList}
+          onChange={(e) => update('options', { ...f.options, packList: e.target.value })}
+          placeholder="每行填写商品、规格和每套件数"
+        />
+      </Field>
       <Upload label="商品图片" value={f.image} onChange={(v) => update('image', v)} />
       <Field label="介绍">
         <textarea
@@ -327,16 +335,37 @@ function StoreForm({ initial, done }: { initial: Store } & Done) {
   )
 }
 export function ClerkEditor({ done }: Done) {
-  const shops = useData<Store[]>('/stores'),
+  const [partner, setPartner] = useState(false),
+    user = session()!.user,
+    shops = useData<Store[]>('/stores'),
     a = useSave(done)
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault()
         const fields = new FormData(e.currentTarget)
-        a.save(() => api('/admin/clerks', Object.fromEntries(fields)))
+        const memberLogin = fields.get('memberLogin')
+        fields.delete('memberLogin')
+        const staff = Object.fromEntries(fields)
+        a.save(() => (partner ? api('/staff/partners', { memberLogin, staff }) : api('/admin/clerks', staff)))
       }}
     >
+      {user.role === 'ADMIN' && (
+        <Field label="岗位">
+          <select
+            value={partner ? 'partner' : 'clerk'}
+            onChange={(e) => setPartner(e.target.value === 'partner')}
+          >
+            <option value="clerk">店员</option>
+            <option value="partner">社区店合伙人</option>
+          </select>
+        </Field>
+      )}
+      {partner && (
+        <Field label="对应商城会员账号">
+          <input name="memberLogin" required placeholder="用于匹配该会员的本店分账" />
+        </Field>
+      )}
       {['账号', '姓名', '密码'].map((l, i) => (
         <Field label={l} key={l}>
           <input
@@ -348,13 +377,15 @@ export function ClerkEditor({ done }: Done) {
         </Field>
       ))}
       <Field label="所属门店">
-        <select required name="storeId">
+        <select required name="storeId" defaultValue={user.storeId || ''}>
           <option value="">选择门店</option>
-          {shops.data?.map((s) => (
-            <option value={s.id} key={s.id}>
-              {s.name}
-            </option>
-          ))}
+          {shops.data
+            ?.filter((s) => !user.storeId || user.storeId === s.id)
+            .map((s) => (
+              <option value={s.id} key={s.id}>
+                {s.name}
+              </option>
+            ))}
         </select>
       </Field>
       <Message error={shops.error} />
@@ -424,7 +455,7 @@ export function OrderEditor({
   const { order: o, lines, events } = result.data,
     unassigned = lines.filter((line) => result.data?.unassignedItemIds?.includes(line.itemId)),
     action =
-      user.role === 'CLERK' && o.status === 'WAIT_VERIFY'
+      user.storeId && o.status === 'WAIT_VERIFY'
         ? 'verify'
         : user.role === 'ADMIN' && ['REFUND_REQUESTED', 'REFUNDING'].includes(o.status)
           ? 'refund'
@@ -437,7 +468,18 @@ export function OrderEditor({
       </div>
       <div className="section">
         {lines.map((l) => (
-          <Cell key={l.itemId} title={l.name} image={l.image} sub={l.spec + '　× ' + l.quantity+'　'+(result.data?.kits?.find(k=>k.itemId===l.itemId)?.contents||'')} />
+          <Cell
+            key={l.itemId}
+            title={l.name}
+            image={l.image}
+            sub={
+              l.spec +
+              '　× ' +
+              l.quantity +
+              '　' +
+              (result.data?.kits?.find((k) => k.itemId === l.itemId)?.contents || '')
+            }
+          />
         ))}
       </div>
       <dl>
@@ -723,7 +765,7 @@ export function EditorPanel({
                 store: editor.id ? '编辑门店' : '新增门店',
                 order: '订单详情',
                 wallet: '会员账本',
-                clerk: '新建店员',
+                clerk: '新建门店账号',
               }[editor.page]
             }
           </h2>

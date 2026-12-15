@@ -65,9 +65,9 @@ class Auth {
     return db.sql(
             """
             SELECT COALESCE(m.id,s.id) id, COALESCE(m.name,s.name) name,
-              CASE WHEN m.id IS NOT NULL THEN 'MEMBER' WHEN f.id IS NOT NULL THEN 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN s.store_id IS NULL THEN 'ADMIN' ELSE 'CLERK' END role,
+              CASE WHEN m.id IS NOT NULL THEN 'MEMBER' WHEN f.id IS NOT NULL THEN 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN p.partner_id IS NOT NULL THEN 'PARTNER' WHEN s.store_id IS NULL THEN 'ADMIN' ELSE 'CLERK' END role,
               s.store_id FROM mall_session t LEFT JOIN mall_member m ON m.id=t.member_id
-              LEFT JOIN mall_staff s ON s.id=t.staff_id LEFT JOIN mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id WHERE t.token_hash=? AND t.expires_at>?
+              LEFT JOIN mall_staff s ON s.id=t.staff_id LEFT JOIN mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id LEFT JOIN staff_profile p ON p.id=s.id WHERE COALESCE(p.disabled,FALSE)=FALSE AND t.token_hash=? AND t.expires_at>?
             """)
         .params(digest(token(req)), clock.millis())
         .query(Identity.class)
@@ -83,7 +83,13 @@ class Auth {
 
   Identity staff(HttpServletRequest r) {
     Identity u = user(r);
-    if (!u.isAdmin() && !"CLERK".equals(u.role())) throw MallException.denied();
+    if (!u.isAdmin() && !u.storeStaff()) throw MallException.denied();
+    return u;
+  }
+
+  Identity teamManager(HttpServletRequest r) {
+    var u = user(r);
+    if (!u.isAdmin() && !"PARTNER".equals(u.role())) throw MallException.denied();
     return u;
   }
 
@@ -150,9 +156,9 @@ class Auth {
     Staff staff =
         db.sql(
                 "SELECT s.id,s.name,s.store_id,s.password_hash,CASE WHEN f.id IS NOT NULL THEN"
-                    + " 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN s.store_id IS NULL"
+                    + " 'FINANCE' WHEN v.id IS NOT NULL THEN 'MERCHANT' WHEN p.partner_id IS NOT NULL THEN 'PARTNER' WHEN s.store_id IS NULL"
                     + " THEN 'ADMIN' ELSE 'CLERK' END role FROM mall_staff s LEFT JOIN"
-                    + " mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id WHERE"
+                    + " mall_merchant v ON v.id=s.id LEFT JOIN finance_staff f ON f.id=s.id LEFT JOIN staff_profile p ON p.id=s.id WHERE COALESCE(p.disabled,FALSE)=FALSE AND"
                     + " s.login=?")
             .param(login.login())
             .query(Staff.class)

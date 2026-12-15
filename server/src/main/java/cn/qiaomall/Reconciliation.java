@@ -33,7 +33,7 @@ class Reconciliation {
 
   private Scope scope(HttpServletRequest req, LocalDate start, LocalDate end, String store) {
     var u = auth.user(req);
-    if ("CLERK".equals(u.role())) {
+    if (u.storeStaff()) {
       if (!store.isBlank() && !u.storeId().equals(store)) throw MallException.denied();
       store = u.storeId();
     } else if (!u.isAdmin() && !"FINANCE".equals(u.role())) throw MallException.denied();

@@ -8,6 +8,10 @@ final class Models {
   private Models() {}
 
   record Identity(String id, String name, String role, String storeId) {
+    boolean storeStaff() {
+      return "CLERK".equals(role) || "PARTNER".equals(role);
+    }
+
     boolean isAdmin() {
       return "ADMIN".equals(role);
     }

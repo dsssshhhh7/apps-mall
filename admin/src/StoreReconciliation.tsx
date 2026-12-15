@@ -13,9 +13,9 @@ interface Report {
     points: number
   }[]
 }
-export function StoreReconciliation({ user }: { user: Identity }) {
+export function StoreReconciliation({ user, todayOnly }: { user: Identity; todayOnly: boolean }) {
   const today = dateTime(Date.now()).slice(0, 10),
-    [start, setStart] = useState(today.slice(0, 8) + '01'),
+    [start, setStart] = useState(todayOnly ? today : today.slice(0, 8) + '01'),
     [end, setEnd] = useState(today),
     [store, choose] = useState(user.storeId || ''),
     [page, turn] = useState(0),
@@ -83,16 +83,16 @@ export function StoreReconciliation({ user }: { user: Identity }) {
           </label>
           <select
             aria-label="对账门店"
-            disabled={user.role === 'CLERK'}
+            disabled={!!user.storeId}
             value={store}
             onChange={(e) => {
               choose(e.target.value)
               turn(0)
             }}
           >
-            {user.role !== 'CLERK' && <option value="">全部门店</option>}
+            {!user.storeId && <option value="">全部门店</option>}
             {stores.data
-              ?.filter((s) => user.role !== 'CLERK' || s.id === user.storeId)
+              ?.filter((s) => !user.storeId || s.id === user.storeId)
               .map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.city} · {s.name}

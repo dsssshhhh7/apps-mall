@@ -3,7 +3,7 @@ export * from '../../mini/src/types'
 export interface Identity {
   id: string
   name: string
-  role: 'ADMIN' | 'CLERK' | 'MERCHANT' | 'FINANCE'
+  role: 'ADMIN' | 'CLERK' | 'MERCHANT' | 'FINANCE' | 'PARTNER'
   storeId: string | null
 }
 export interface AdminSession {

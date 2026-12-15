@@ -48,9 +48,20 @@ import { StoreReconciliation } from './StoreReconciliation'
 import { VoucherScanner } from './VoucherScanner'
 import { PointReview } from './PointReview'
 import { MemberBook } from './MemberBook'
+import { WorkDesk, Profile, Supply, LocalGifts, Earnings } from './WorkDesk'
+import { Warehouse, Truck, Undo2, ChartColumn, Settings, Wallet, House } from 'lucide-react'
 import './styles.css'
+import './desk.css'
 
-type Panel =
+export type Panel =
+  | 'work'
+  | 'stock'
+  | 'shipments'
+  | 'returns'
+  | 'stats'
+  | 'localGifts'
+  | 'earnings'
+  | 'profile'
   | 'orders'
   | 'sale'
   | 'gifts'
@@ -66,6 +77,17 @@ type Panel =
   | 'review'
   | 'reconcile'
 const sections: [string, [Panel, string][]][] = [
+  ['工作台', [['work', '工作概览']]],
+  [
+    '供货管理',
+    [
+      ['dispatch', '商家发货'],
+      ['stock', '商品库存'],
+      ['shipments', '发货记录'],
+      ['returns', '售后管理'],
+      ['stats', '销售统计'],
+    ],
+  ],
   [
     '商城运营',
     [
@@ -80,10 +102,11 @@ const sections: [string, [Panel, string][]][] = [
     [
       ['stores', '社区门店'],
       ['verify', '门店核销'],
+      ['localGifts', '本店兑换项目'],
       ['reconcile', '门店对账'],
-      ['clerks', '店员账号'],
+      ['earnings', '门店收益'],
+      ['clerks', '员工管理'],
       ['merchants', '发货商家'],
-      ['dispatch', '商家发货'],
     ],
   ],
   [
@@ -95,8 +118,39 @@ const sections: [string, [Panel, string][]][] = [
       ['review', '积分复核'],
     ],
   ],
+  ['个人', [['profile', '账号设置']]],
 ]
+const allowed: Record<Identity['role'], Panel[]> = {
+  ADMIN: [
+    'orders',
+    'sale',
+    'gifts',
+    'content',
+    'stores',
+    'verify',
+    'reconcile',
+    'clerks',
+    'merchants',
+    'people',
+    'rules',
+    'settlements',
+    'review',
+    'profile',
+  ],
+  FINANCE: ['review', 'people', 'settlements', 'reconcile', 'profile'],
+  MERCHANT: ['work', 'dispatch', 'stock', 'shipments', 'returns', 'stats', 'profile'],
+  PARTNER: ['work', 'verify', 'earnings', 'stores', 'localGifts', 'reconcile', 'clerks', 'profile'],
+  CLERK: ['work', 'verify', 'reconcile', 'stores', 'localGifts', 'profile'],
+}
 const menuIcons = {
+  work: House,
+  profile: Settings,
+  stock: Warehouse,
+  shipments: Truck,
+  returns: Undo2,
+  stats: ChartColumn,
+  localGifts: Gift,
+  earnings: Wallet,
   settlements: CalendarDays,
   review: BookOpen,
   reconcile: ReceiptText,
@@ -165,7 +219,7 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
   return (
     <>
       <Header title={verify ? '门店核销' : '订单管理'} />
-      {verify && session()?.user.role === 'CLERK' && <VoucherScanner open={open} />}
+      {verify && session()?.user.storeId && <VoucherScanner open={open} />}
 
       {!verify && (
         <div className="orderMetrics">
@@ -175,7 +229,12 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
             ['WAIT_VERIFY', '待核销'],
             ['REFUND_REQUESTED', '待处理退款'],
           ].map(([key, title]) => (
-            <button key={title} aria-pressed={key === status} className={key === status ? 'chosen' : ''} onClick={() => changeStatus(key)}>
+            <button
+              key={title}
+              aria-pressed={key === status}
+              className={key === status ? 'chosen' : ''}
+              onClick={() => changeStatus(key)}
+            >
               <span>{title}</span>
               <strong>{counts.data ? counts.data[key || 'ALL'] || 0 : '—'}</strong>
             </button>
@@ -246,7 +305,7 @@ function OrderList({ verify, open, rev }: { verify: boolean } & ListProps) {
                   o.memberName,
                   <b>{amount(o)}</b>,
                   o.storeName || delivery[o.method],
-                  <span className={'pill state'+o.status}>{labels[o.status]}</span>,
+                  <span className={'pill state' + o.status}>{labels[o.status]}</span>,
                   act('查看', () => open({ page: 'order', id: o.id })),
                 ],
               }))}
@@ -338,7 +397,7 @@ function Shops({ user, open, rev }: { user: Identity } & ListProps) {
         <Message error={res.error} loaded={!!res.data} />
         {res.data && (
           <Table
-            heads={['门店', '地址', '营业时间', '操作']}
+            heads={['门店', '地址', '营业时间', user.role === 'ADMIN' ? '操作' : '城市']}
             rows={res.data
               .filter((s) => user.role === 'ADMIN' || s.id === user.storeId)
               .map((s) => ({
@@ -357,16 +416,39 @@ function Shops({ user, open, rev }: { user: Identity } & ListProps) {
   )
 }
 function Clerks({ open, rev }: ListProps) {
-  const r = useData<{ login: string; name: string; store: string }[]>('/admin/clerks', rev)
+  const [version, reload] = useState(0)
+  const save = useSave(() => reload(version + 1))
+  const r = useData<
+    { id: string; login: string; name: string; store: string; disabled: number; role: string }[]
+  >('/admin/clerks', rev + version)
   return (
     <>
-      <Header title="店员账号" button="新建店员" onClick={() => open({ page: 'clerk' })} />
+      <Message error={save.error} loaded />
+      <Header title="员工管理" button="新建门店账号" onClick={() => open({ page: 'clerk' })} />
       <div className="surface">
         <Message error={r.error} loaded={!!r.data} />
         {r.data && (
           <Table
-            heads={['账号', '姓名', '所属门店']}
-            rows={r.data.map((c) => ({ key: c.login, cells: [c.login, c.name, c.store] }))}
+            heads={['账号', '姓名', '岗位', '所属门店', '状态', '操作']}
+            rows={r.data.map((c) => ({
+              key: c.login,
+              cells: [
+                c.login,
+                c.name,
+                c.role === 'PARTNER' ? '合伙人' : '店员',
+                c.store,
+                c.disabled ? '已停用' : '正常',
+                <button
+                  disabled={save.busy}
+                  onClick={() => {
+                    if (confirm((c.disabled ? '启用' : '停用') + c.name + ' 的账号？'))
+                      save.save(() => api('/staff/team/' + c.id, { disabled: !c.disabled }))
+                  }}
+                >
+                  {c.disabled ? '启用' : '停用'}
+                </button>,
+              ],
+            }))}
           />
         )}
       </div>
@@ -497,9 +579,7 @@ function Rules({ rev, done }: { rev: number } & Done) {
       <Header
         title="规则草案"
         button="新增套餐草案"
-        onClick={() =>
-          set({ tierYuan: 0, multiple: 3, poolLevel: 1 })
-        }
+        onClick={() => set({ tierYuan: 0, multiple: 3, poolLevel: 1 })}
       />
       <div className="surface inset">
         <h2>套餐与分红池</h2>
@@ -520,11 +600,13 @@ function Rules({ rev, done }: { rev: number } & Done) {
                 x.poolLevel ? '第 ' + x.poolLevel + ' 池' : '—',
                 x.draft ? x.draft.multiple + ' 倍 · 第 ' + (x.draft.poolLevel ?? x.poolLevel) + ' 池' : '—',
                 <div className="actions">
-                  {act('编辑草案', () => set({
-                    tierYuan: x.tierYuan,
-                    multiple: x.draft?.multiple ?? x.multiple,
-                    poolLevel: x.draft?.poolLevel ?? x.poolLevel ?? 1,
-                  }))}
+                  {act('编辑草案', () =>
+                    set({
+                      tierYuan: x.tierYuan,
+                      multiple: x.draft?.multiple ?? x.multiple,
+                      poolLevel: x.draft?.poolLevel ?? x.poolLevel ?? 1,
+                    }),
+                  )}
                   {x.draft && act('审核启用', () => publish(x))}
                 </div>,
               ],
@@ -670,7 +752,9 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
       <div className="loginPhoto" aria-hidden="true" />
       <form className="surface" onSubmit={submit}>
         <div className="brand">
-          <span className="brandSign"><Mark /></span>
+          <span className="brandSign">
+            <Mark />
+          </span>
           奇奥商城
         </div>
         <h1>管理后台</h1>
@@ -680,8 +764,18 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
         <div className="formField">
           <label htmlFor="staff-password">密码</label>
           <div className="passwordControl">
-            <input id="staff-password" required name="password" type={visible ? 'text' : 'password'} autoComplete="current-password" />
-            <button type="button" aria-label={visible ? '隐藏密码' : '显示密码'} onClick={() => setVisible(!visible)}>
+            <input
+              id="staff-password"
+              required
+              name="password"
+              type={visible ? 'text' : 'password'}
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              aria-label={visible ? '隐藏密码' : '显示密码'}
+              onClick={() => setVisible(!visible)}
+            >
               {visible ? <EyeOff size={18} /> : <Eye size={18} />}
             </button>
           </div>
@@ -697,18 +791,14 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
 export default function App() {
   const [s, setS] = useState(session),
     [page, setPage] = useState<Panel>(() => {
-      const panel = location.hash.slice(1)
-      if (session()?.user.role === 'FINANCE')
-        return ['people', 'settlements', 'review', 'reconcile'].includes(panel) ? (panel as Panel) : 'review'
-      if (session()?.user.role === 'MERCHANT') return 'dispatch'
-      if (panel === 'dispatch' && session()?.user.role === 'ADMIN') return 'orders'
-      if (session()?.user.role === 'CLERK')
-        return panel === 'stores' || panel === 'reconcile' ? panel : 'verify'
-      return Object.hasOwn(titles, panel) ? (panel as Panel) : 'orders'
+      const panel = location.hash.slice(1) as Panel
+      const list = allowed[session()?.user.role || 'ADMIN']
+      return list.includes(panel) ? panel : list[0]
     }),
     [editor, setEditor] = useState<Editor | null>(null),
     [rev, setRev] = useState(0),
-    [menu, setMenu] = useState(false)
+    [menu, setMenu] = useState(false),
+    [todayOnly, limitToday] = useState(false)
   const logout = () => {
     keep(null)
     setS(null)
@@ -718,20 +808,20 @@ export default function App() {
     window.addEventListener('qiao.logout', logout)
     return () => window.removeEventListener('qiao.logout', logout)
   }, [])
+  function go(key: Panel, today = false) {
+    limitToday(today)
+    setPage(key)
+    history.replaceState(null, '', '#' + key)
+    setMenu(false)
+    setEditor(null)
+    window.scrollTo(0, 0)
+  }
   if (!s)
     return (
       <Login
         onLogin={(v) => {
           setS(v)
-          setPage(
-            v.user.role === 'FINANCE'
-              ? 'review'
-              : v.user.role === 'CLERK'
-                ? 'verify'
-                : v.user.role === 'MERCHANT'
-                  ? 'dispatch'
-                  : 'orders',
-          )
+          go(allowed[v.user.role][0])
         }}
       />
     )
@@ -753,29 +843,16 @@ export default function App() {
         </div>
         <nav>
           {sections.map(([group, items]) => {
-            const allowed = items.filter(([key]) =>
-              s.user.role === 'ADMIN'
-                ? key !== 'dispatch'
-                : s.user.role === 'FINANCE'
-                  ? ['people', 'settlements', 'review', 'reconcile'].includes(key)
-                  : s.user.role === 'MERCHANT'
-                    ? key === 'dispatch'
-                    : ['stores', 'verify', 'reconcile'].includes(key),
-            )
-            return allowed.length ? (
+            const visible = items.filter(([key]) => allowed[s.user.role].includes(key))
+            return visible.length ? (
               <section key={group}>
                 <small>{group}</small>
-                {allowed.map(([key, title]) => (
+                {visible.map(([key, title]) => (
                   <button
                     key={key}
                     title={title}
                     className={page === key ? 'on' : ''}
-                    onClick={() => {
-                      setPage(key)
-                      history.replaceState(null, '', '#' + key)
-                      setMenu(false)
-                      setEditor(null)
-                    }}
+                    onClick={() => go(key)}
                   >
                     {(() => {
                       const Icon = menuIcons[key]
@@ -799,7 +876,9 @@ export default function App() {
                   ? '财务复核员'
                   : s.user.role === 'MERCHANT'
                     ? '发货商家'
-                    : '门店核销员'}
+                    : s.user.role === 'PARTNER'
+                      ? '社区店合伙人'
+                      : '门店核销员'}
             </small>
           </div>
         </div>
@@ -832,15 +911,50 @@ export default function App() {
             退出登录
           </button>
         </header>
-        <article key={page} data-panel={page}>
-          {page === 'reconcile' ? (
-            <StoreReconciliation user={s.user} />
+        <article
+          key={page}
+          data-panel={page}
+          className={
+            [
+              'dispatch',
+              'stock',
+              'clerks',
+              'stores',
+              'returns',
+              'localGifts',
+              'shipments',
+              'reconcile',
+            ].includes(page)
+              ? 'deskList'
+              : ''
+          }
+        >
+          {page === 'work' ? (
+            <WorkDesk user={s.user} go={go} open={setEditor} rev={rev} />
+          ) : page === 'stock' || page === 'shipments' || page === 'returns' || page === 'stats' ? (
+            <Supply page={page} todayOnly={todayOnly} />
+          ) : page === 'localGifts' ? (
+            <LocalGifts />
+          ) : page === 'earnings' ? (
+            <Earnings />
+          ) : page === 'profile' ? (
+            <Profile
+              user={s.user}
+              logout={logout}
+              rename={(name) => {
+                const next = { ...s, user: { ...s.user, name } }
+                keep(next)
+                setS(next)
+              }}
+            />
+          ) : page === 'reconcile' ? (
+            <StoreReconciliation user={s.user} todayOnly={todayOnly} />
           ) : page === 'review' ? (
             <PointReview admin={s.user.role === 'ADMIN'} />
           ) : page === 'settlements' ? (
             <SettlementCenter />
           ) : page === 'dispatch' ? (
-            <MerchantOrders />
+            <MerchantOrders today={todayOnly} />
           ) : page === 'merchants' ? (
             <MerchantAccounts />
           ) : page === 'orders' || page === 'verify' ? (
@@ -860,6 +974,35 @@ export default function App() {
           )}
         </article>
       </div>
+      {allowed[s.user.role][0] === 'work' && !editor && (
+        <div className="mobileDesk">
+          {[...allowed[s.user.role].slice(0, 3), 'profile' as const].map((key) => {
+            const Icon = menuIcons[key]
+            return (
+              <button key={key} className={page === key ? 'active' : ''} onClick={() => go(key)}>
+                <Icon size={19} />
+                {
+                  (
+                    {
+                      work: '工作台',
+                      verify: '核销',
+                      dispatch: '发货',
+                      reconcile: '对账',
+                      stock: '库存',
+                      earnings: '收益',
+                      profile: '我的',
+                    } as Partial<Record<Panel, string>>
+                  )[key]
+                }
+              </button>
+            )
+          })}
+          <button onClick={() => setMenu(true)}>
+            <LayoutGrid size={19} />
+            全部
+          </button>
+        </div>
+      )}
       {editor && (
         <EditorPanel
           key={editor.page + editor.id}

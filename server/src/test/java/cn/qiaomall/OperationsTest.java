@@ -40,6 +40,7 @@ class OperationsTest {
   @Autowired Referrals referrals;
   @Autowired Auth auth;
   @Autowired Merchants merchants;
+  @Autowired StaffDesk staffDesk;
   @Autowired Orders orders;
   @Autowired Payments pay;
   @Autowired Catalog catalog;
@@ -373,6 +374,52 @@ class OperationsTest {
     vouchers.release();
     assertThat(orders.wallet(user.id()).balance()).isEqualTo(300);
     assertThat(catalog.item(b, false).stock()).isEqualTo(2);
+  }
+
+  @Test
+  void partnerManagesOnlyOwnClerksAndLosesNoStoreIsolation() {
+    var stores = catalog.stores();
+    String sid = stores.getFirst().id(), other = stores.getLast().id();
+    db.sql("INSERT INTO member_account VALUES(?,?,?)").params(user.id(),"partnerMember",auth.hashPassword("member-test")).update();
+    var form = new StaffDesk.Partner(new ClerkForm("localPartner","合伙人","partner-pass",sid),"partnerMember");
+    staffDesk.createPartner(admin,form);
+    var partner = as(auth.staffSession(new StaffLogin("localPartner","partner-pass")));
+    assertThat(auth.user(partner).role()).isEqualTo("PARTNER");
+    assertThat(staffDesk.storeStats(partner).name()).isEqualTo(stores.getFirst().name());
+    assertThatThrownBy(()->api.newClerk(partner,new ClerkForm("cross","跨店","clerk-password",other))).isInstanceOf(MallException.class);
+    api.newClerk(partner,new ClerkForm("localClerk","本店","clerk-password",sid));
+    var clerk=as(auth.staffSession(new StaffLogin("localClerk","clerk-password")));
+    assertThatThrownBy(()->staffDesk.earnings(clerk,0)).isInstanceOf(MallException.class);
+    assertThatThrownBy(()->recon.report(partner,LocalDate.now(),LocalDate.now(),other,0)).isInstanceOf(MallException.class);
+    assertThatThrownBy(()->staffDesk.access(partner,auth.user(partner).id(),new StaffDesk.Access(true))).isInstanceOf(MallException.class);
+    staffDesk.access(partner,auth.user(clerk).id(),new StaffDesk.Access(true));
+    assertThatThrownBy(()->auth.user(clerk)).isInstanceOf(MallException.class);
+    assertThatThrownBy(()->auth.staffSession(new StaffLogin("localClerk","clerk-password"))).isInstanceOf(MallException.class);
+  }
+
+  @Test
+  void merchantStockAndPhysicalReturnsRequireCorrectSeller() {
+    var milk=catalog.items("SALE",true,"牦牛奶").getFirst();
+    var own=as(auth.session(demoMerchant));
+    var outside=merchant("other-desk").getValue();
+    var adjust=new Merchants.Change(milk.stock(),4);
+    assertThatThrownBy(()->merchants.change(outside,milk.id(),adjust)).isInstanceOf(MallException.class);
+    merchants.change(own,milk.id(),adjust);
+    assertThatThrownBy(()->merchants.change(own,milk.id(),adjust)).isInstanceOf(MallException.class);
+    assertThat(merchants.stats(own).low()).isPositive();
+    String id=orders.checkout(user,buy(List.of(new BuyLine(milk.id(),1,99800,0))));
+    pay.start(user,id);
+    orders.ship(demoMerchant,id,"试用物流");
+    orders.requestRefund(user,id);
+    pay.submitRefund(id);
+    var receipt=new ReturnedStock.Receive("received",milk.id(),1);
+    assertThatThrownBy(()->stock.receive(outside,id,receipt)).isInstanceOf(MallException.class);
+    assertThat(merchants.returns(outside,0)).isEmpty();
+    merchants.tracking(own,id,milk.id(),new Merchants.Dispatch("退货单号"));
+    stock.receive(own,id,receipt);
+    stock.receive(own,id,receipt);
+    assertThat(catalog.item(milk.id(),false).stock()).isEqualTo(4);
+    assertThat(merchants.returns(own,0).getFirst().received()).isEqualTo(1);
   }
 
   @Test

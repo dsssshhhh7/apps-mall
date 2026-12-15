@@ -255,3 +255,13 @@ CREATE TABLE IF NOT EXISTS order_event (
   actor VARCHAR(80) NOT NULL, occurred_at BIGINT NOT NULL, INDEX idx_event_order(order_id,occurred_at),
   FOREIGN KEY(order_id) REFERENCES mall_order(id)
 );
+
+CREATE TABLE IF NOT EXISTS staff_profile (
+ id VARCHAR(40) PRIMARY KEY, partner_id VARCHAR(40), disabled BOOLEAN NOT NULL DEFAULT FALSE,
+ contact VARCHAR(80) NOT NULL DEFAULT '', return_address VARCHAR(240) NOT NULL DEFAULT '',
+ FOREIGN KEY(id) REFERENCES mall_staff(id), FOREIGN KEY(partner_id) REFERENCES mall_member(id)
+);
+CREATE TABLE IF NOT EXISTS return_tracking (
+ order_id VARCHAR(36) NOT NULL,item_id VARCHAR(40) NOT NULL,tracking VARCHAR(120) NOT NULL,
+ PRIMARY KEY(order_id,item_id),FOREIGN KEY(order_id,item_id) REFERENCES stock_to_receive(order_id,item_id)
+);
