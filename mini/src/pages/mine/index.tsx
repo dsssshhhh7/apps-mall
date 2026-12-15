@@ -1,5 +1,6 @@
-import { Image, Text, View } from '@tarojs/components'
-import { go, member, usePageData } from '../../api'
+import Taro from '@tarojs/taro'
+import { Button, Image, Text, View } from '@tarojs/components'
+import { clearSession, go, member, request, useAction, usePageData, type Session } from '../../api'
 import { Icon, Notice, Row } from '../../ui'
 import type { Wallet } from '../../types'
 const actions = [
@@ -16,6 +17,26 @@ export default function Mine() {
     ])
     return { me, wallet }
   })
+  const action = useAction()
+  const session = Taro.getStorageSync<Session>('qiao.session')
+  const signOut = session?.token && (
+    <Button
+      className="ghost mineLogout"
+      disabled={action.busy}
+      onClick={() =>
+        action.run(async () => {
+          try {
+            await request('/auth/logout', 'POST', {}, session.token)
+          } finally {
+            clearSession()
+            await refresh()
+          }
+        })
+      }
+    >
+      退出登录
+    </Button>
+  )
   if (!data || error)
     return (
       <View className="pad minePage">
@@ -38,6 +59,7 @@ export default function Mine() {
           <Row icon="UserRound" title="会员账号" onClick={() => go('account')} />
           <Row icon="ShieldCheck" title="历史会员接入" onClick={() => go('legacy')} />
         </View>
+        {signOut}
       </View>
     )
   return (
@@ -79,6 +101,7 @@ export default function Mine() {
         <Row icon="ShieldCheck" title="历史会员接入" onClick={() => go('legacy')} />
         <Row icon="ShoppingBag" title="购物车" onClick={() => go('cart')} />
       </View>
+      {signOut}
     </View>
   )
 }

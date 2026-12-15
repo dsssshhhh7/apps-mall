@@ -867,8 +867,8 @@ export default function App() {
         </nav>
         <div className="identity">
           <span className="identityAvatar">{s.user.name[0]}</span>
-          <div>
-            <b>{s.user.name}</b>
+          <div className="identityName">
+            <b title={s.user.name}>{s.user.name}</b>
             <small>
               {s.user.role === 'ADMIN'
                 ? '总部管理员'
@@ -881,6 +881,21 @@ export default function App() {
                       : '门店核销员'}
             </small>
           </div>
+          <button
+            className="identityLogout"
+            aria-label="退出登录"
+            title="退出登录"
+            onClick={async () => {
+              try {
+                await api('/auth/logout', {})
+              } finally {
+                logout()
+              }
+            }}
+          >
+            <LogOut size={15} />
+            退出
+          </button>
         </div>
       </aside>
       <div className="body">
@@ -898,18 +913,6 @@ export default function App() {
             <CalendarDays size={15} />
             {new Date().toLocaleDateString('zh-CN', { month: 'long', day: 'numeric', weekday: 'short' })}
           </span>
-          <button
-            onClick={async () => {
-              try {
-                await api('/auth/logout', {})
-              } finally {
-                logout()
-              }
-            }}
-          >
-            <LogOut size={15} />
-            退出登录
-          </button>
         </header>
         <article
           key={page}

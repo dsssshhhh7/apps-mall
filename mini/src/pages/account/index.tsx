@@ -4,7 +4,6 @@ import { Button, Input, Text, View } from '@tarojs/components'
 import {
   base,
   configureService,
-  clearSession,
   info,
   request,
   tab,
@@ -120,23 +119,6 @@ export default function Account() {
             }
           >
             本地试用会员
-          </Button>
-        )}
-        {session && (
-          <Button
-            className="ghost gap"
-            disabled={action.busy}
-            onClick={() =>
-              action.run(async () => {
-                await request('/auth/logout', 'POST', {}, session.token)
-                clearSession()
-                setSession(undefined)
-                setPassword('')
-                await refresh()
-              })
-            }
-          >
-            退出账号
           </Button>
         )}
         {error && <Text className="small">{error}</Text>}
