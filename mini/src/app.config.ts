@@ -21,7 +21,7 @@ export default defineAppConfig({
     'pages/store/index',
   ],
   window: {
-    navigationBarTitleText: '奇奥商城',
+    navigationBarTitleText: '旭恒鸿域商城',
     navigationBarBackgroundColor: '#ffffff',
     navigationBarTextStyle: 'black',
     backgroundColor: '#f6f6f7',

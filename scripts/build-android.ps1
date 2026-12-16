@@ -23,7 +23,7 @@ try {
     if($LASTEXITCODE){throw '未能创建本地签名'}
   }
   $aligned=Join-Path $keys 'aligned.apk'
-  $apk=Join-Path $out '奇奥商城-Android.apk'
+  $apk=Join-Path $out '旭恒鸿域商城-Android.apk'
   & (Join-Path $buildTools.FullName 'zipalign.exe') -f -p 4 'mini/android/app/build/outputs/apk/release/app-release-unsigned.apk' $aligned
   if($LASTEXITCODE){throw 'APK 对齐失败'}
   $sign=Join-Path $buildTools.FullName 'apksigner.bat'

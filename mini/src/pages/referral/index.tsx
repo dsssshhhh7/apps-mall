@@ -14,7 +14,7 @@ export default function Referrals() {
   const [input, setInput] = useState(Taro.getStorageSync<string>('qiao.invitation') || ''),
     action = useAction()
   Taro.useShareAppMessage(() => ({
-    title: '一起逛奇奥商城',
+    title: '一起逛旭恒鸿域商城',
     path: '/pages/home/index?ref=' + encodeURIComponent(data?.code || ''),
   }))
   if (!data || error) return <Notice error={error} retry={refresh} />

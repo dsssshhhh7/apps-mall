@@ -1,4 +1,4 @@
-# 奇奥商城
+# 旭恒鸿域商城
 
 微信小程序和安卓应用共用 Taro 4、React 和 TypeScript 的会员页面，安卓通过 Capacitor 打包。总部、发货商家和门店店员共用 React 后台。财务账号可核对账本、日结与冲正。两端连接同一套 Java 21、Spring Boot 和 MySQL 服务。
 
@@ -19,7 +19,7 @@ pwsh -File scripts/start-local.ps1
 
 ## 安卓联调
 
-设置 JDK 21、Android SDK 34 和 `ANDROID_HOME`，执行 `pwsh -File scripts/build-android.ps1 -ApiBase https://你的商城服务地址`。生成的签名包位于 `artifacts/android/奇奥商城-Android.apk`。首次构建生成的签名和密码保存在 `.local/signing/`，应由发布负责人独立备份，后续升级沿用该签名。项目未提供正式支付凭证。
+设置 JDK 21、Android SDK 34 和 `ANDROID_HOME`，执行 `pwsh -File scripts/build-android.ps1 -ApiBase https://你的商城服务地址`。生成的签名包位于 `artifacts/android/旭恒鸿域商城-Android.apk`。首次构建生成的签名和密码保存在 `.local/signing/`，应由发布负责人独立备份，后续升级沿用该签名。项目未提供正式支付凭证。
 
 本机模拟器或通过 USB 连接的测试机可用 `adb reverse tcp:18326 tcp:18326` 访问本机服务。其他设备在会员账号页填写可访问的商城 HTTPS 地址。微信会员先在小程序的“我的 → 会员账号”绑定账号，安卓登录同一账号即可查看原订单、地址和积分。首页、购物、兑换、社区店、个人中心的页面随 APK 安装。
 

@@ -11,7 +11,7 @@ class AndroidDownload {
   final Path apk;
 
   AndroidDownload(@Value("${mall.android-apk:}") String file) {
-    apk = Path.of(file.isBlank() ? "artifacts/android/奇奥商城-Android.apk" : file).toAbsolutePath().normalize();
+    apk = Path.of(file.isBlank() ? "artifacts/android/旭恒鸿域商城-Android.apk" : file).toAbsolutePath().normalize();
   }
 
   @GetMapping("/download/android")
@@ -20,7 +20,7 @@ class AndroidDownload {
     return ResponseEntity.ok()
         .cacheControl(CacheControl.noCache())
         .contentType(MediaType.parseMediaType("application/vnd.android.package-archive"))
-        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=qiao-mall-android.apk")
+        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=xuhenghongyu-mall.apk")
         .body(new FileSystemResource(apk));
   }
 }

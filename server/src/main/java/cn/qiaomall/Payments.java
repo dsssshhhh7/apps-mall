@@ -101,7 +101,7 @@ class Payments {
     req.setAppid(appId);
     req.setMchid(merchant);
     req.setOutTradeNo(id);
-    req.setDescription("奇奥商城订单");
+    req.setDescription("旭恒鸿域商城订单");
     req.setNotifyUrl(notifyBase + "/api/payment/notify");
     req.setTimeExpire(
         Instant.ofEpochMilli(o.createdAt())

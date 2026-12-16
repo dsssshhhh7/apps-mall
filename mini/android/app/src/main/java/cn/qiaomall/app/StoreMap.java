@@ -33,7 +33,7 @@ public class StoreMap extends Plugin {
             String provider, String name, double latitude, double longitude, String gps) {
         return switch (provider) {
             case AMAP -> Uri.parse("amapuri://route/plan/").buildUpon()
-                    .appendQueryParameter("sourceApplication", "奇奥商城")
+                    .appendQueryParameter("sourceApplication", "旭恒鸿域商城")
                     .appendQueryParameter("dlat", Double.toString(latitude))
                     .appendQueryParameter("dlon", Double.toString(longitude))
                     .appendQueryParameter("dname", name)

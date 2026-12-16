@@ -114,7 +114,7 @@ export default function Home() {
       <View className="homeMast">
         <View className="wordmark">
           <Image src="/assets/system/mark.png" className="brandMark" />
-          <Text>奇奥商城</Text>
+          <Text>旭恒鸿域商城</Text>
         </View>
         <View className="search homesearch" onClick={() => go('search')}>
           <Icon name="Search" small />

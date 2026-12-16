@@ -149,7 +149,9 @@ aside {
   font-weight: 500;
 }
 .app .brand {
-  padding: 24px 20px 18px;
+  padding: 24px 14px 18px;
+  font-size: 19px;
+  white-space: nowrap;
 }
 .brandSign {
   background: var(--orange);
@@ -586,7 +588,8 @@ dd {
     padding: 0 11px;
   }
   .app .brand {
-    padding-left: 15px;
+    padding-inline: 10px;
+    font-size: 16px;
   }
   .body > article {
     padding-inline: 20px;

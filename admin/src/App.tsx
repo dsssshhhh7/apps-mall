@@ -755,7 +755,7 @@ function Login({ onLogin }: { onLogin: (s: AdminSession) => void }) {
           <span className="brandSign">
             <Mark />
           </span>
-          奇奥商城
+          旭恒鸿域商城
         </div>
         <h1>管理后台</h1>
         <Field label="账号">
@@ -838,7 +838,7 @@ export default function App() {
             <Mark />
           </span>
           <span>
-            奇奥商城<small>运营管理后台</small>
+            旭恒鸿域商城<small>运营管理后台</small>
           </span>
         </div>
         <nav>
